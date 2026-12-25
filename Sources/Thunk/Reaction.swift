@@ -335,21 +335,20 @@ struct EffectView: View {
 }
 
 @MainActor enum Reaction {
-    private static var windows: [NSWindow] = []
+    private(set) static var windows: [NSWindow] = []
 
     static func play(_ style: EffectStyle, emoji: String, from zone: Zone?) {
-        let builtIn = NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map { CGDisplayIsBuiltin($0) != 0 } ?? false
-        }
-        guard windows.count < 3, let screen = builtIn ?? NSScreen.main else { return }
-        let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let mouse = NSEvent.mouseLocation
+        guard windows.count < 3, let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
+        w.hidesOnDeactivate = false
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = false
         w.ignoresMouseEvents = true
-        w.level = .statusBar
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        w.level = .screenSaver
+        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
         let scene = EffectScene(style, emoji: emoji, zone: zone, size: screen.frame.size)
         var life = scene.style.duration

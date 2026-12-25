@@ -74,7 +74,7 @@ struct Action: Codable, Equatable {
         case .openApp where !appPath.isEmpty: FileManager.default.displayName(atPath: appPath)
         case .openURL where !url.isEmpty: url
         case .runShortcut where !shortcutName.isEmpty: shortcutName
-        case .reaction: "\(emoji) \((effect ?? .fireworks).title)"
+        case .reaction: "\(emoji.prefix(2)) \((effect ?? .fireworks).title)"
         default: kind.title
         }
     }

@@ -72,6 +72,15 @@ func writeIcon(to path: String) {
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         add(menu, engine.settings.enabled ? "Duraklat" : "Dinlemeye Başla", #selector(toggle), "")
+        let profiles = NSMenu()
+        for p in engine.profiles {
+            let item = NSMenuItem(title: "\(p.emoji) \(p.name)", action: #selector(chooseProfile), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p.id
+            item.state = p.id == engine.profile.id ? .on : .off
+            profiles.addItem(item)
+        }
+        menu.addItem(withTitle: "Profil", action: nil, keyEquivalent: "").submenu = profiles
         add(menu, "Ayarlar…", #selector(showSettings), ",")
         add(menu, "Kurulum…", #selector(showSetup), "")
         menu.addItem(.separator())
@@ -87,6 +96,10 @@ func writeIcon(to path: String) {
             UserDefaults.standard.set(true, forKey: "setupDone")
         } else { window = nil }
         if setup == nil, window == nil { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    @objc private func chooseProfile(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { engine.use(id) }
     }
 
     @objc private func toggle() { engine.settings.enabled.toggle() }

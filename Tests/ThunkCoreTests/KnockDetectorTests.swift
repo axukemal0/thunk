@@ -112,5 +112,24 @@ func testTypingIgnored() {
         XCTAssertEqual(run(3, config: c, classifier: classifier, motion: zoneKnocks(.palmLeft, [1, 1.22])).patterns, [1])
         XCTAssertEqual(run(3, config: c, classifier: classifier, motion: zoneKnocks(.palmRight, [1, 1.22])).patterns, [2])
     }
+    func testLearningIsRepeatable() throws {
+        let taught = examples(6)
+        let probe = try XCTUnwrap(taught[.palmLeft]?.first)
+        XCTAssertEqual(ZoneClassifier(taught)?.scores(probe), ZoneClassifier(taught)?.scores(probe))
+    }
+    func testCorrectionTeachesNewKnock() throws {
+        var taught = examples(8)
+        let moved = try XCTUnwrap(taught[.palmRight])
+        taught[.palmRight] = nil
+        taught[.palmRight] = Array(examples(8)[.screenRight]!.prefix(3))
+        taught[.screenRight] = nil
+        let before = try XCTUnwrap(ZoneClassifier(taught))
+        let missed = moved.filter { ZoneClassifier.best(before.scores($0))?.zone != .palmRight }.count
+        taught[.palmRight]! += moved.prefix(4)
+        let after = try XCTUnwrap(ZoneClassifier(taught))
+        let stillMissed = moved.suffix(4).filter { ZoneClassifier.best(after.scores($0))?.zone != .palmRight }.count
+        XCTAssertGreaterThanOrEqual(missed, stillMissed)
+        XCTAssertEqual(stillMissed, 0)
+    }
     func testTooFewExamples() { XCTAssertNil(ZoneClassifier([.palmLeft: [], .palmRight: []])) }
 }

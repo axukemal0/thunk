@@ -28,7 +28,14 @@ struct SettingsView: View {
                     .contentTransition(.opacity)
                 Spacer()
                 if engine.lesson == nil, engine.taught {
-                    Button("Bölgeleri yeniden öğret") { engine.startLesson() }.buttonStyle(.bordered)
+                    Menu("Yanlış yer mi?") {
+                        Section("Aslında nereye vurdun?") {
+                            ForEach(Zone.allCases, id: \.self) { z in Button(z.title) { engine.correct(to: z) } }
+                        }
+                    }
+                    .menuStyle(.button).buttonStyle(.bordered).fixedSize()
+                    .disabled(engine.lastKnocks.isEmpty)
+                    .help("Son vuruşun doğru yerini seç, Thunk öğrensin")
                 }
                 Toggle("Dinle", isOn: $engine.settings.enabled).toggleStyle(.switch).tint(.brass)
                     .foregroundStyle(.white)
@@ -37,6 +44,7 @@ struct SettingsView: View {
         }
         .padding(.top, 38)
         .frame(maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) { ProfileMenu(engine: engine).padding(16) }
         .background {
             ZStack {
                 LinearGradient(colors: [Color(hex: 0x1A6B69), Color(hex: 0x0B3B40), Color(hex: 0x06282B)], startPoint: .top, endPoint: .bottom)
@@ -136,9 +144,10 @@ struct SettingsView: View {
                 Divider()
                 HStack {
                     Button("Daha çok örnek ekle") { showsSettings = false; engine.startLesson(addingToEarlier: true) }
-                    Button("Bölgeleri unut", role: .destructive) { showsSettings = false; engine.forgetZones() }
+                    Button("Yeniden öğret") { showsSettings = false; engine.startLesson() }
+                    Button("Unut", role: .destructive) { showsSettings = false; engine.forgetZones() }
                 }
-                Text("Bir bölge sık karışıyorsa örnek eklemek işe yarar.").font(.callout).foregroundStyle(.secondary)
+                Text("Yanlış bildiği vuruşu pencerenin altındaki “Yanlış yer mi?” ile düzeltirsen ondan öğrenir.").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -205,10 +214,10 @@ private struct LessonPanel: View {
 
     private func hint(_ z: Zone) -> String {
         switch z {
-        case .screenLeft: "Ekranın sol kenarına parmağınla tek tek vur. Her vuruştan sonra yarım saniye bekle."
-        case .screenRight: "Şimdi ekranın sağ kenarına vur. Bazen hafif, bazen biraz daha sert."
-        case .palmLeft: "Trackpad'in soluna, avucunu koyduğun yere vur. Trackpad'in kendisine değil."
-        case .palmRight: "Son bölge: trackpad'in sağındaki boş alana vur."
+        case .screenLeft: "Ekranın sol kenarına parmağınla tek tek vur. Her seferinde biraz farklı bir noktaya vur."
+        case .screenRight: "Şimdi ekranın sağ kenarına vur. Noktayı ve sertliği biraz değiştir."
+        case .palmLeft: "Trackpad'in soluna, avucunu koyduğun yere vur. Trackpad'e değil, noktayı biraz değiştir."
+        case .palmRight: "Son bölge: trackpad'in sağındaki boş alan. Noktayı biraz değiştir."
         }
     }
 
@@ -316,6 +325,7 @@ private struct ActionEditor: View {
 private struct ReactionEditor: View {
     @Binding var action: Action
     let accent: Color
+    @State private var picking = false
 
     var body: some View {
         let chosen = action.effect ?? .fireworks
@@ -335,13 +345,10 @@ private struct ReactionEditor: View {
                 .accessibilityAddTraits(chosen == e ? .isSelected : [])
             }
         }
-        HStack(spacing: 6) {
-            TextField("Emojiler", text: $action.emoji, prompt: Text("🎉")).textFieldStyle(.roundedBorder).frame(width: 92)
-                .help("Birden fazla emoji yazabilirsin")
-            ForEach(["🎉🥳🎊", "👏🙌", "❤️💖💘", "👻", "🔥", "😂"], id: \.self) { set in
-                Button { action.emoji = set } label: { Text(String(set.first!)).font(.system(size: 18)) }
-                    .buttonStyle(.plain).help(set).accessibilityLabel(set)
-            }
+        HStack(spacing: 8) {
+            TextField("Emojiler", text: $action.emoji, prompt: Text("🎉")).textFieldStyle(.roundedBorder).controlSize(.large)
+            Button("Emoji seç…") { picking = true }.controlSize(.large)
+                .popover(isPresented: $picking, arrowEdge: .leading) { EmojiPicker(text: $action.emoji, accent: accent) }
         }
     }
 }

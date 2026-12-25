@@ -28,7 +28,7 @@ public struct KnockDetector {
     private static let tailStart = 0.060
     private static let confirmAfter = 0.090
     private static let cooldown = 0.5
-    private static let minConfidence = 0.6
+    private static let minConfidence = 0.85
 
     private var gravity: SIMD3<Double>?
     private var lastTime = 0.0

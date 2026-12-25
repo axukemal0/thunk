@@ -25,7 +25,9 @@ Güncellemeden sonra izin çalışmazsa Sistem Ayarları > Gizlilik ve Güvenlik
 - Sesi veya mikrofonu kapatma, oynatma, parça değiştirme
 - Ekran görüntüsü, ekran kilidi, uygulama veya web sayfası açma
 - Klavye kısayolu, Kestirmeler, terminal komutu
-- Vurduğun yerden başlayan emoji efektleri
+- Vurduğun yerden başlayan emoji efektleri, tam ekran uygulamaların üstünde de
+- Kullanıcı profilleri: her profilin kendi eylemleri ve öğretilmiş vuruşları
+- Yanlış bilinen vuruşu “Yanlış yer mi?” ile düzeltince ondan öğrenme
 
 ![Efektler](docs/effects.png)
 

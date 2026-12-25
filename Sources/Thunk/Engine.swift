@@ -41,12 +41,12 @@ extension Zone {
 struct Lesson: Equatable {
     static let perZone = 8
     var examples: [Zone: [KnockShape]] = [:]
-    var base = 0
+    var base: [Zone: Int] = [:]
     var zone: Zone? = Zone.allCases.first
     var pausing = false
     var result: [Zone: (right: Int, total: Int)]?
 
-    var progress: Int { zone.map { (examples[$0]?.count ?? 0) - base } ?? 0 }
+    var progress: Int { zone.map { (examples[$0]?.count ?? 0) - (base[$0] ?? 0) } ?? 0 }
     static func == (a: Lesson, b: Lesson) -> Bool {
         a.examples == b.examples && a.zone == b.zone && a.pausing == b.pausing && (a.result == nil) == (b.result == nil)
     }
@@ -64,7 +64,6 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         var everywhere = [Action(), Action(kind: .muteOutput), Action(kind: .reaction)]
         var zones: [String: [Action]] = [:]
     }
-    private struct OldSettings: Codable { var enabled: Bool, threshold, maxGap: Double, ignoreInput: Bool, actions: [Action] }
     enum Status: Equatable { case listening, paused, failed(String) }
 
     @Published var settings: Settings { didSet { if settings != oldValue { settingsChanged(from: oldValue) } } }
@@ -76,9 +75,16 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     @Published private(set) var hits: [Hit] = []
     @Published private(set) var lesson: Lesson?
     @Published private(set) var taught = false
+    @Published private(set) var lastKnocks: [KnockShape] = []
+    private var incoming: [KnockShape] = []
+    private var incomingDate = Date.distantPast
     @Published private(set) var trusted = AXIsProcessTrusted()
 
-    private static let key = "settings2"
+    @Published private(set) var profiles = [Profile(id: Profile.mainID, name: "Ben", emoji: "🙂")]
+    @Published private(set) var activeID = Profile.mainID
+    var profile: Profile { profiles.first { $0.id == activeID } ?? profiles[0] }
+
+    private static func key(_ id: String) -> String { id == Profile.mainID ? "settings2" : "settings2.\(id)" }
     private let sensor = MotionSensor()
     private let state = SensorState()
     private var examples: [Zone: [KnockShape]] = [:]
@@ -103,14 +109,14 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         self.demo = demo != nil
         if let demo { settings = Settings(); demo(self); return }
         let d = UserDefaults.standard
-        var loaded = d.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
-        if loaded == nil, let old = d.data(forKey: "settings").flatMap({ try? JSONDecoder().decode(OldSettings.self, from: $0) }),
-           old.actions.count == 3 {
-            loaded = Settings(enabled: old.enabled, threshold: old.threshold, maxGap: old.maxGap,
-                              ignoreInput: old.ignoreInput, everywhere: old.actions)
+        if let saved = d.data(forKey: "profiles").flatMap({ try? JSONDecoder().decode([Profile].self, from: $0) }), !saved.isEmpty {
+            profiles = saved
+            let last = d.string(forKey: "activeProfile")
+            activeID = saved.contains { $0.id == last } ? last! : saved[0].id
         }
-        settings = loaded ?? Settings()
-        examples = Self.loadExamples()
+        settings = Settings()
+        settings = Self.loadSettings(activeID) ?? Settings()
+        examples = Self.loadExamples(activeID)
         teach()
 
         let state = state
@@ -164,6 +170,10 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     }
 
     #if DEBUG
+    func fakeKnock() { lastKnocks = [KnockShape(rows: [], peak: 0.2, tail: 0.1)] }
+    func fakeProfiles(_ p: [Profile]) { profiles = p; activeID = p[0].id }
+    var exampleCount: Int { examples.values.reduce(0) { $0 + $1.count } }
+    func fakeExamples(_ e: [Zone: [KnockShape]]) { examples = e; Self.saveExamples(e, activeID); teach(); pushConfig() }
     func fake(taught: Bool = false, lesson: Lesson? = nil, hit: Zone? = nil, trace: [Double] = []) {
         self.taught = taught; self.lesson = lesson; status = .listening; trusted = true
         if taught { selected = hit ?? .screenLeft }
@@ -179,8 +189,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         var l = Lesson()
         if addingToEarlier {
             l.examples = lesson?.examples ?? examples
-            l.base = Zone.allCases.map { l.examples[$0]?.count ?? 0 }.min() ?? 0
-            l.examples = l.examples.mapValues { Array($0.suffix(l.base)) }
+            l.base = l.examples.mapValues(\.count)
         }
         lesson = l
         problem = nil
@@ -195,8 +204,8 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
 
     func acceptLesson() {
         guard let l = lesson, l.result != nil else { return }
-        examples = l.examples
-        Self.saveExamples(examples)
+        examples = l.examples.mapValues { Array($0.suffix(Self.mostExamples)) }
+        Self.saveExamples(examples, activeID)
         let medians = examples.values.map { v in v.map(\.peak).sorted()[v.count / 2] }
         settings.threshold = min(max((medians.min() ?? 0.12) * 0.5, 0.024), 0.4)
         let tails = examples.values.flatMap { $0 }.map(\.tail).sorted()
@@ -206,9 +215,22 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         selected = Zone.allCases.first
         pushConfig()
     }
+    func correct(to zone: Zone) {
+        guard taught, lesson == nil, !lastKnocks.isEmpty else { return }
+        examples[zone] = Array((examples[zone, default: []] + lastKnocks).suffix(Self.mostExamples))
+        lastKnocks = []
+        Self.saveExamples(examples, activeID)
+        teach()
+        pushConfig()
+        hit(zone, settings.threshold * 4)
+        lastEvent = "Öğrendi: \(zone.title)"
+    }
+    private static let mostExamples = 32
+
     func forgetZones() {
+        lastKnocks = []
         examples = [:]
-        try? FileManager.default.removeItem(at: Self.examplesFile)
+        try? FileManager.default.removeItem(at: Self.examplesFile(activeID))
         selected = nil
         teach()
         pushConfig()
@@ -243,18 +265,75 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         lesson = l
     }
 
-    private static var examplesFile: URL {
-        URL.applicationSupportDirectory.appending(path: "Thunk/zones.json")
+    func use(_ id: String) {
+        guard id != activeID, lesson == nil, profiles.contains(where: { $0.id == id }) else { return }
+        var next = Self.loadSettings(id) ?? Settings()
+        next.enabled = settings.enabled
+        activeID = id
+        settings = next
+        examples = Self.loadExamples(id)
+        selected = nil
+        problem = nil
+        lastKnocks = []
+        teach()
+        pushConfig()
+        lastEvent = "\(profile.emoji) \(profile.name) profili açık"
+        saveProfiles()
     }
-    private static func loadExamples() -> [Zone: [KnockShape]] {
-        guard let data = try? Data(contentsOf: examplesFile),
+
+    func addProfile(_ p: Profile, copying: Bool) {
+        guard lesson == nil else { return }
+        if copying {
+            Self.saveSettings(settings, p.id)
+            Self.saveExamples(examples, p.id)
+        } else { Self.saveSettings(Settings(), p.id) }
+        profiles.append(p)
+        use(p.id)
+    }
+
+    func updateProfile(_ p: Profile) {
+        guard let i = profiles.firstIndex(where: { $0.id == p.id }) else { return }
+        profiles[i] = p
+        saveProfiles()
+    }
+
+    func deleteProfile(_ id: String) {
+        guard profiles.count > 1, lesson == nil, let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        if id == activeID { use(profiles[i == 0 ? 1 : 0].id) }
+        profiles.remove(at: i)
+        UserDefaults.standard.removeObject(forKey: Self.key(id))
+        try? FileManager.default.removeItem(at: Self.examplesFile(id))
+        saveProfiles()
+    }
+
+    private func saveProfiles() {
+        guard !demo, let data = try? JSONEncoder().encode(profiles) else { return }
+        UserDefaults.standard.set(data, forKey: "profiles")
+        UserDefaults.standard.set(activeID, forKey: "activeProfile")
+    }
+
+    private static func loadSettings(_ id: String) -> Settings? {
+        UserDefaults.standard.data(forKey: key(id)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
+    }
+    private static func saveSettings(_ s: Settings, _ id: String) {
+        if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: key(id)) }
+    }
+
+    private static func examplesFile(_ id: String) -> URL {
+        let folder = Bundle.main.bundleIdentifier == "local.thunk" ? "Thunk" : "Thunk-Dev"
+        return URL.applicationSupportDirectory.appending(path: "\(folder)/\(id == Profile.mainID ? "zones" : "zones-\(id)").json")
+    }
+    private static func loadExamples(_ id: String) -> [Zone: [KnockShape]] {
+        guard let data = try? Data(contentsOf: examplesFile(id)),
               let raw = try? JSONDecoder().decode([String: [KnockShape]].self, from: data) else { return [:] }
         return Dictionary(uniqueKeysWithValues: raw.compactMap { k, v in Zone(rawValue: k).map { ($0, v) } })
     }
-    private static func saveExamples(_ e: [Zone: [KnockShape]]) {
-        try? FileManager.default.createDirectory(at: examplesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    private static func saveExamples(_ e: [Zone: [KnockShape]], _ id: String) {
+        guard !e.isEmpty else { return }
+        let file = examplesFile(id)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let raw = Dictionary(uniqueKeysWithValues: e.map { ($0.key.rawValue, $0.value) })
-        try? JSONEncoder().encode(raw).write(to: examplesFile, options: .atomic)
+        try? JSONEncoder().encode(raw).write(to: file, options: .atomic)
     }
 
     private func hit(_ zone: Zone?, _ peak: Double) {
@@ -267,22 +346,30 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         for event in events {
             switch event {
             case .knock(let shape, let zone):
+                if lesson == nil {
+                    if Date.now.timeIntervalSince(incomingDate) > 1.2 { incoming = [] }
+                    incoming.append(shape)
+                    incomingDate = .now
+                }
                 if lesson != nil { learn(shape) } else if zone != nil || !taught { hit(zone, shape.peak) }
             case .pattern(let count, let zone):
                 guard lesson == nil else { continue }
-                if trusted || !settings.ignoreInput { perform(count, zone) } else {
+                let knocks = incoming
+                incoming = []
+                if trusted || !settings.ignoreInput { perform(count, zone, knocks) } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
                         let ago = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 10
-                        if ago > 2.2 { self?.perform(count, zone) }
+                        if ago > 2.2 { self?.perform(count, zone, knocks) }
                     }
                 }
             }
         }
     }
 
-    private func perform(_ count: Int, _ zone: Zone?) {
+    private func perform(_ count: Int, _ zone: Zone?, _ knocks: [KnockShape]) {
         guard settings.enabled, lesson == nil else { return }
+        lastKnocks = knocks
         let row = min(count, 3) - 1
         let name = ["Tek", "Çift", "Üçlü"][row] + " vuruş"
         if taught, zone == nil {
@@ -299,7 +386,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
 
     private func settingsChanged(from old: Settings) {
         if demo { return }
-        if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: Self.key) }
+        Self.saveSettings(settings, activeID)
         pushConfig()
         if old.enabled != settings.enabled {
             if !settings.enabled { lesson = nil }

@@ -43,6 +43,32 @@ public struct KnockShape: Codable, Equatable, Sendable {
         return out
     }
     static let featureCount = 6 * 8 + 3
+
+    func varied(_ dice: inout Dice) -> KnockShape {
+        let gain = exp(dice.roll(-0.5...0.5)), stretch = dice.roll(0.9...1.11), shift = dice.roll(-0.0015...0.0015)
+        let turn = dice.roll(-0.12...0.12), noise = dice.roll(0.5...1.5)
+        let c = cos(turn), s = sin(turn)
+        let changed = rows.map { r -> [Float] in
+            let v = r.map(Double.init)
+            let turned = [v[1] * c - v[2] * s, v[1] * s + v[2] * c, v[3], v[4] * c - v[5] * s, v[4] * s + v[5] * c, v[6]]
+            return [Float(v[0] * stretch + shift)] + turned.enumerated().map { i, x in
+                Float(x * gain + noise * dice.roll(i < 3 ? -0.0035...0.0035 : -0.26...0.26))
+            }
+        }
+        return KnockShape(rows: changed, peak: peak * gain, tail: tail)
+    }
+}
+
+struct Dice: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+    mutating func roll(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &self) }
 }
 
 public struct ZoneClassifier: Sendable {
@@ -54,17 +80,34 @@ public struct ZoneClassifier: Sendable {
     private var minPeak: [Zone: Double] = [:]
 
     public init?(_ examples: [Zone: [KnockShape]]) {
-        let features = examples.mapValues { $0.map(\.features) }
-        self.init(features: features)
-        for (zone, list) in features where list.count >= 4 {
-            var distances: [Double] = []
-            for i in list.indices {
-                var rest = features
-                rest[zone]!.remove(at: i)
-                if let c = ZoneClassifier(features: rest) { distances.append(c.distance(list[i], to: zone)) }
-            }
+        let bundles = Self.bundles(examples)
+        self.init(features: bundles.mapValues { $0.flatMap { $0 } })
+        let folds = Self.folds(bundles)
+        for (zone, list) in bundles where list.count >= 4 {
+            let distances = list.indices.compactMap { i in folds[i % folds.count]?.distance(list[i][0], to: zone) }
             reach[zone] = distances.sorted().dropLast().last.map { $0 * 1.8 }
             minPeak[zone] = 0.6 * (examples[zone]!.map(\.peak).min() ?? 0)
+        }
+    }
+
+    private static let variations = 8
+
+    private static func bundles(_ examples: [Zone: [KnockShape]]) -> [Zone: [[[Double]]]] {
+        var dice = Dice(state: 1)
+        var out: [Zone: [[[Double]]]] = [:]
+        for zone in Zone.allCases {
+            guard let list = examples[zone] else { continue }
+            out[zone] = list.map { shape in [shape.features] + (0..<variations).map { _ in shape.varied(&dice).features } }
+        }
+        return out
+    }
+
+    private static func folds(_ bundles: [Zone: [[[Double]]]]) -> [ZoneClassifier?] {
+        let count = max(2, min(8, bundles.values.map(\.count).max() ?? 0))
+        return (0..<count).map { fold in
+            ZoneClassifier(features: bundles.mapValues { list in
+                list.enumerated().filter { $0.offset % count != fold }.flatMap(\.element)
+            })
         }
     }
 
@@ -153,15 +196,13 @@ public struct ZoneClassifier: Sendable {
     }
 
     public static func crossValidate(_ examples: [Zone: [KnockShape]]) -> [Zone: (right: Int, total: Int)] {
-        let features = examples.mapValues { $0.map(\.features) }
+        let bundles = bundles(examples)
+        let folds = folds(bundles)
         var out: [Zone: (right: Int, total: Int)] = [:]
-        for (zone, list) in features {
-            var right = 0
-            for i in list.indices {
-                var rest = features
-                rest[zone]!.remove(at: i)
-                if let c = ZoneClassifier(features: rest), best(c.scores(list[i]))?.zone == zone { right += 1 }
-            }
+        for (zone, list) in bundles {
+            let right = list.indices.filter { i in
+                folds[i % folds.count].flatMap { best($0.scores(list[i][0])) }?.zone == zone
+            }.count
             out[zone] = (right, list.count)
         }
         return out
