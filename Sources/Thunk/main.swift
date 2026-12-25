@@ -32,6 +32,8 @@ func writeIcon(to path: String) {
     private var setup: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        Journal.note("start \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+        Journal.watchForStalls()
         _ = engine
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { drawKnocker(in: $0, color: .black, line: 1.7); return true }
@@ -44,10 +46,10 @@ func writeIcon(to path: String) {
 
         let main = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
         app.submenu = NSMenu()
-        app.submenu?.addItem(withTitle: "Pencereyi Kapat", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        app.submenu?.addItem(withTitle: "Thunk'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        edit.submenu = NSMenu(title: "Düzen")
-        for (title, sel, key) in [("Kes", "cut:", "x"), ("Kopyala", "copy:", "c"), ("Yapıştır", "paste:", "v"), ("Tümünü Seç", "selectAll:", "a")] {
+        app.submenu?.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.submenu?.addItem(withTitle: "Quit Thunk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        edit.submenu = NSMenu(title: "Edit")
+        for (title, sel, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.submenu?.addItem(withTitle: title, action: Selector(sel), keyEquivalent: key)
         }
         main.items = [app, edit]
@@ -66,12 +68,12 @@ func writeIcon(to path: String) {
         menu.removeAllItems()
         let info = switch engine.status {
         case .listening: engine.lastEvent
-        case .paused: "Duraklatıldı"
+        case .paused: "Paused"
         case .failed(let why): why
         }
         menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        add(menu, engine.settings.enabled ? "Duraklat" : "Dinlemeye Başla", #selector(toggle), "")
+        add(menu, engine.settings.enabled ? "Pause" : "Start Listening", #selector(toggle), "")
         let profiles = NSMenu()
         for p in engine.profiles {
             let item = NSMenuItem(title: "\(p.emoji) \(p.name)", action: #selector(chooseProfile), keyEquivalent: "")
@@ -80,14 +82,19 @@ func writeIcon(to path: String) {
             item.state = p.id == engine.profile.id ? .on : .off
             profiles.addItem(item)
         }
-        menu.addItem(withTitle: "Profil", action: nil, keyEquivalent: "").submenu = profiles
-        add(menu, "Ayarlar…", #selector(showSettings), ",")
-        add(menu, "Kurulum…", #selector(showSetup), "")
+        menu.addItem(withTitle: "Profile", action: nil, keyEquivalent: "").submenu = profiles
+        add(menu, "Settings…", #selector(showSettings), ",")
+        add(menu, "Setup…", #selector(showSetup), "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Thunk'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Thunk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
     private func add(_ menu: NSMenu, _ title: String, _ sel: Selector, _ key: String) {
         menu.addItem(withTitle: title, action: sel, keyEquivalent: key).target = self
+    }
+
+    func windowDidChangeOcclusionState(_ n: Notification) {
+        guard let w = n.object as? NSWindow, w === window else { return }
+        engine.visible = w.occlusionState.contains(.visible)
     }
 
     func windowWillClose(_ n: Notification) {
@@ -105,7 +112,11 @@ func writeIcon(to path: String) {
     @objc private func toggle() { engine.settings.enabled.toggle() }
 
     @objc func showSettings() {
-        if window == nil { window = open(SettingsView(engine: engine), size: SettingsView.size) }
+        if window == nil {
+            engine.visible = true
+            window = open(SettingsView(engine: engine), size: SettingsView.size)
+        }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -161,9 +172,6 @@ if args.count == 3, args[1] == "--write-icon" {
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
-        #if DEBUG
-        DevTools.scheduleSelfTest()
-        #endif
         withExtendedLifetime(delegate) { app.run() }
     }
 }

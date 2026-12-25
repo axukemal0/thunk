@@ -1,41 +1,39 @@
 # Thunk
 
-MacBook'una vurarak Mac'ini kontrol et. Ekranın solu, ekranın sağı, trackpad'in solu ve trackpad'in sağı ayrı ayrı çalışır; her birine tek, çift ve üçlü vuruş için farklı eylem verebilirsin.
-
-*Control your Mac by knocking on it. Four zones, three patterns each, using the built-in motion sensors.*
+Control your Mac by knocking on it. Thunk uses the MacBook's built-in motion sensors to tell where you knocked: the left or right side of the screen, or left or right of the trackpad. Each place can have its own action for a single, double and triple knock.
 
 ![Thunk](docs/thunk.png)
 
-## Kurulum
+## Install
 
-1. [Thunk.dmg dosyasını indir](../../releases/latest/download/Thunk.dmg) ve aç.
-2. Thunk'ı Applications klasörüne sürükle ve çalıştır.
-3. macOS ilk açılışta engellerse Sistem Ayarları > Gizlilik ve Güvenlik bölümünde **Yine de Aç**'a bas. Uygulama Apple tarafından onaylanmış (notarized) değildir.
-4. Açılan kurulum ekranındaki adımları izle: izin ver, bölgeleri öğret.
+1. [Download Thunk.dmg](../../releases/latest/download/Thunk.dmg) and open it.
+2. Drag Thunk to Applications and open it.
+3. If macOS blocks the first launch, go to System Settings > Privacy & Security and click **Open Anyway**. The app is not notarized by Apple.
+4. Follow the setup window: allow access, then teach the four zones.
 
-Güncellemeden sonra izin çalışmazsa Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik listesinden Thunk'ı silip yeniden ekle.
+If permission stops working after an update, remove Thunk from System Settings > Privacy & Security > Accessibility and add it again.
 
-## Gerekenler
+## Requirements
 
-- Hareket sensörü olan Apple Silicon MacBook (M5 MacBook Pro'da denendi)
-- macOS 26 veya üstü
+- An Apple silicon MacBook with a motion sensor (tested on an M5 MacBook Pro)
+- macOS 26 or later
 
-## Neler yapar
+## What it does
 
-- Sesi veya mikrofonu kapatma, oynatma, parça değiştirme
-- Ekran görüntüsü, ekran kilidi, uygulama veya web sayfası açma
-- Klavye kısayolu, Kestirmeler, terminal komutu
-- Vurduğun yerden başlayan emoji efektleri, tam ekran uygulamaların üstünde de
-- Kullanıcı profilleri: her profilin kendi eylemleri ve öğretilmiş vuruşları
-- Yanlış bilinen vuruşu “Yanlış yer mi?” ile düzeltince ondan öğrenme
+- Mute sound or microphone, play, pause and change tracks
+- Take screenshots, lock the screen, open apps and web pages
+- Press keyboard shortcuts, run Shortcuts and terminal commands
+- Play emoji effects that start where you knocked, even over full-screen apps
+- Keep separate profiles, each with its own actions and taught knocks
+- Learn from corrections: click "Wrong place?" and show where you really knocked
 
-![Efektler](docs/effects.png)
+![Effects](docs/effects.png)
 
-## Gizlilik
+## Privacy
 
-Thunk internete bağlanmaz. Yazarken susmak için yalnızca bir tuşa basıldığını fark eder; hangi tuş olduğunu okumaz ve kaydetmez.
+Thunk never connects to the internet. To stay quiet while you type, it notices that a key was pressed, not which one. A small log of knocks and actions stays on your Mac in `~/Library/Logs/Thunk`.
 
-## Kaynaktan derleme
+## Build from source
 
 ```sh
 ./build.sh

@@ -7,13 +7,13 @@ enum EffectStyle: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .fireworks: "Havai fişek"
-        case .crack: "Cam çatlağı"
-        case .peek: "Kim o?"
-        case .vortex: "Girdap"
-        case .bounce: "Zıplayanlar"
-        case .wave: "Tribün dalgası"
-        case .surprise: "Sürpriz"
+        case .fireworks: "Fireworks"
+        case .crack: "Cracked glass"
+        case .peek: "Who's there?"
+        case .vortex: "Vortex"
+        case .bounce: "Bouncers"
+        case .wave: "Stadium wave"
+        case .surprise: "Surprise"
         }
     }
     var symbol: String {
@@ -52,7 +52,7 @@ private struct Dice: RandomNumberGenerator {
     mutating func r(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &self) }
 }
 
-struct EffectScene {
+@MainActor struct EffectScene {
     let style: EffectStyle
     let emoji: [String]
     let zone: Zone?
@@ -78,11 +78,9 @@ struct EffectScene {
     private var fromRight: Bool { zone == .screenRight || zone == .palmRight }
     private var unit: Double { size.height / 980 }
 
-    func draw(_ ctx: GraphicsContext, _ t: Double) {
+    func draw(_ pen: Pen, _ t: Double) {
         guard t >= 0, t <= style.duration else { return }
-        let glyphs = emoji.map { ctx.resolve(Text($0).font(.system(size: 100))) }
         var dice = Dice(state: seed)
-        let pen = Pen(ctx: ctx, glyphs: glyphs)
         switch style {
         case .fireworks: fireworks(pen, t, &dice)
         case .crack: crack(pen, t, &dice)
@@ -91,20 +89,6 @@ struct EffectScene {
         case .bounce: bounce(pen, t, &dice)
         case .wave: wave(pen, t)
         case .surprise: break
-        }
-    }
-
-    private struct Pen {
-        let ctx: GraphicsContext
-        let glyphs: [GraphicsContext.ResolvedText]
-        func stamp(_ i: Int, at p: CGPoint, size: Double, angle: Double = 0, squash: Double = 1, opacity: Double = 1) {
-            guard opacity > 0.01, size > 1 else { return }
-            var c = ctx
-            c.opacity = min(1, opacity)
-            c.translateBy(x: p.x, y: p.y)
-            c.scaleBy(x: size / 100 * (2 - squash), y: size / 100 * squash)
-            c.rotate(by: .radians(angle))
-            c.draw(glyphs[i % glyphs.count], at: .zero)
         }
     }
 
@@ -130,8 +114,7 @@ struct EffectScene {
                     let k = u / flight - Double(s) * 0.022
                     guard k > 0 else { continue }
                     let p = path(k), r = (7 - Double(s) * 0.45) * unit
-                    pen.ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)),
-                                 with: .color(Color(hue: hue, saturation: 0.5, brightness: 1).opacity(0.8 - Double(s) * 0.055)))
+                    pen.dot(p, r, Color(hue: hue, saturation: 0.5, brightness: 1).opacity(0.8 - Double(s) * 0.055))
                 }
                 pen.stamp(rocket, at: path(u / flight), size: 56 * unit)
             } else {
@@ -139,9 +122,7 @@ struct EffectScene {
                 guard b < life else { continue }
                 if b < 0.18 {
                     let r = (60 + 900 * b) * unit
-                    pen.ctx.fill(Path(ellipseIn: CGRect(x: target.x - r, y: target.y - r, width: 2 * r, height: 2 * r)),
-                                 with: .radialGradient(Gradient(colors: [.white.opacity(0.9 * (1 - b / 0.18)), .clear]),
-                                                       center: target, startRadius: 0, endRadius: r))
+                    pen.glow(target, r, opacity: 0.9 * (1 - b / 0.18))
                 }
                 let out = 1 - exp(-4.5 * b), fall = 210 * b * b * unit, fade = min(1, (life - b) / 0.45)
                 for ring in 0..<2 {
@@ -157,9 +138,8 @@ struct EffectScene {
                     let a = d.r(0...6.28), v = d.r(0.5...1.35), tw = d.r(0...6.28)
                     let p = CGPoint(x: target.x + cos(a) * reach * v * out, y: target.y + sin(a) * reach * v * out + fall * 1.3)
                     let r = 3.2 * unit
-                    pen.ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)),
-                                 with: .color(Color(hue: hue + Double(i % 3) * 0.06, saturation: 0.45, brightness: 1)
-                                    .opacity(fade * (0.55 + 0.45 * sin(b * 22 + tw)))))
+                    pen.dot(p, r, Color(hue: hue + Double(i % 3) * 0.06, saturation: 0.45, brightness: 1)
+                                    .opacity(fade * (0.55 + 0.45 * sin(b * 22 + tw))))
                 }
             }
         }
@@ -197,16 +177,14 @@ struct EffectScene {
                 }
             }
         }
-        var under = pen.ctx; under.translateBy(x: 1.5, y: 2)
-        under.stroke(glass, with: .color(.black.opacity(0.55 * heal)), lineWidth: 4.5 * unit)
-        pen.ctx.stroke(glass, with: .color(.white.opacity(0.95 * heal)), lineWidth: 2.8 * unit)
+        pen.stroke(glass.offsetBy(dx: 1.5, dy: 2), .black.opacity(0.55 * heal), width: 4.5 * unit)
+        pen.stroke(glass, .white.opacity(0.95 * heal), width: 2.8 * unit)
         if t < 0.2 {
             let r = 260 * unit
-            pen.ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
-                         with: .radialGradient(Gradient(colors: [.white.opacity(1 - t / 0.2), .clear]), center: c, startRadius: 0, endRadius: r))
+            pen.glow(c, r, opacity: 1 - t / 0.2)
         }
         let hole = 34 * unit * grow * heal
-        pen.ctx.fill(Path(ellipseIn: CGRect(x: c.x - hole, y: c.y - hole, width: 2 * hole, height: 2 * hole)), with: .color(.black.opacity(0.85 * heal)))
+        pen.dot(c, hole, .black.opacity(0.85 * heal))
         let inward = zone == nil ? 0 : fromRight ? -1.0 : 1.0
         for i in 0..<34 {
             let u = t - 0.22 - Double(i) * 0.028
@@ -266,8 +244,7 @@ struct EffectScene {
         } else {
             let u = t - collapse, fade = 1 - u / (style.duration - collapse)
             let r = (40 + 1500 * u) * unit
-            pen.ctx.stroke(Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r)),
-                           with: .color(.white.opacity(0.7 * fade)), lineWidth: 14 * unit * fade)
+            pen.stroke(Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r)), .white.opacity(0.7 * fade), width: 14 * unit * fade)
             pen.stamp(0, at: centre, size: 330 * unit * (1 + 0.25 * sin(min(1, u * 5) * .pi)) * min(1, u * 9), opacity: fade * 2)
             for i in 0..<20 {
                 let a = Double(i) / 20 * 2 * .pi, rr = 640 * unit * (1 - exp(-5 * u))
@@ -324,14 +301,128 @@ struct EffectScene {
     }
 }
 
-struct EffectView: View {
-    let scene: EffectScene
-    let start = Date()
-    var body: some View {
-        TimelineView(.animation) { context in
-            Canvas { ctx, _ in scene.draw(ctx, context.date.timeIntervalSince(start)) }
-        }
+@MainActor final class Pen {
+    private let root: CALayer
+    private let height: Double
+    private let glyphs: [CGImage]
+    private var stamps: [CALayer] = [], dots: [CALayer] = [], glows: [CAGradientLayer] = [], strokes: [CAShapeLayer] = []
+    private var used = (stamps: 0, dots: 0, glows: 0, strokes: 0)
+    private var depth = 0.0
+
+    init(root: CALayer, height: Double, emoji: [String]) {
+        self.root = root; self.height = height
+        glyphs = emoji.prefix(12).compactMap(Self.picture)
     }
+
+    private static func picture(_ e: String) -> CGImage? {
+        let side = 512
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let text = NSAttributedString(string: e, attributes: [.font: NSFont.systemFont(ofSize: 380)])
+        let size = text.size()
+        text.draw(at: NSPoint(x: (Double(side) - size.width) / 2, y: (Double(side) - size.height) / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
+    }
+
+    func frame(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        used = (0, 0, 0, 0); depth = 0
+        body()
+        for l in stamps.dropFirst(used.stamps) { l.isHidden = true }
+        for l in dots.dropFirst(used.dots) { l.isHidden = true }
+        for l in glows.dropFirst(used.glows) { l.isHidden = true }
+        for l in strokes.dropFirst(used.strokes) { l.isHidden = true }
+        CATransaction.commit()
+    }
+
+    private func next<L: CALayer>(_ pool: inout [L], _ index: inout Int) -> L {
+        if index == pool.count { let l = L(); root.addSublayer(l); pool.append(l) }
+        let l = pool[index]
+        index += 1; depth += 1
+        l.isHidden = false
+        l.zPosition = depth
+        return l
+    }
+
+    func stamp(_ i: Int, at p: CGPoint, size: Double, angle: Double = 0, squash: Double = 1, opacity: Double = 1) {
+        guard opacity > 0.01, size > 1, !glyphs.isEmpty else { return }
+        let l = next(&stamps, &used.stamps)
+        let side = size * 512 / 380
+        l.contents = glyphs[i % glyphs.count]
+        l.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        l.position = CGPoint(x: p.x, y: height - p.y)
+        l.opacity = Float(min(1, opacity))
+        l.transform = CATransform3DConcat(CATransform3DMakeRotation(-angle, 0, 0, 1), CATransform3DMakeScale(2 - squash, squash, 1))
+    }
+    func dot(_ p: CGPoint, _ r: Double, _ color: Color) {
+        guard r > 0.2 else { return }
+        let l = next(&dots, &used.dots)
+        l.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        l.cornerRadius = r
+        l.position = CGPoint(x: p.x, y: height - p.y)
+        l.backgroundColor = NSColor(color).cgColor
+    }
+    func glow(_ p: CGPoint, _ r: Double, opacity: Double) {
+        let l = next(&glows, &used.glows)
+        l.type = .radial
+        l.colors = [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)]
+        l.startPoint = CGPoint(x: 0.5, y: 0.5); l.endPoint = CGPoint(x: 1, y: 1)
+        l.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        l.position = CGPoint(x: p.x, y: height - p.y)
+        l.opacity = Float(max(0, min(1, opacity)))
+    }
+    func stroke(_ path: Path, _ color: Color, width: Double) {
+        let l = next(&strokes, &used.strokes)
+        l.path = path.applying(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height)).cgPath
+        l.fillColor = nil
+        l.strokeColor = NSColor(color).cgColor
+        l.lineWidth = max(0, width)
+        l.lineJoin = .round
+    }
+}
+
+@MainActor final class EffectNSView: NSView {
+    let scene: EffectScene
+    private lazy var pen = Pen(root: layer!, height: bounds.height, emoji: scene.emoji)
+    private var link: CADisplayLink?
+    private var timer: Timer?
+    private var start = 0.0
+    private(set) var frames = 0
+
+    init(scene: EffectScene) {
+        self.scene = scene
+        super.init(frame: NSRect(origin: .zero, size: scene.size))
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func show(at t: Double) { pen.frame { scene.draw(pen, t) } }
+
+    func play() {
+        show(at: 0)
+        start = CACurrentMediaTime()
+        let link = displayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        let check = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.frames == 0 else { return }
+                let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+                RunLoop.main.add(timer, forMode: .common)
+                self.timer = timer
+            }
+        }
+        RunLoop.main.add(check, forMode: .common)
+    }
+    @objc private func tick() {
+        frames += 1
+        show(at: CACurrentMediaTime() - start)
+    }
+    func stop() { link?.invalidate(); timer?.invalidate(); link = nil; timer = nil }
 }
 
 @MainActor enum Reaction {
@@ -339,7 +430,7 @@ struct EffectView: View {
 
     static func play(_ style: EffectStyle, emoji: String, from zone: Zone?) {
         let mouse = NSEvent.mouseLocation
-        guard windows.count < 3, let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        guard windows.count < 4, let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
         let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.hidesOnDeactivate = false
@@ -351,19 +442,22 @@ struct EffectView: View {
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
         let scene = EffectScene(style, emoji: emoji, zone: zone, size: screen.frame.size)
-        var life = scene.style.duration
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            life = 1.2
-            w.contentView = NSHostingView(rootView: Text(scene.emoji[0]).font(.system(size: 160)).frame(maxWidth: .infinity, maxHeight: .infinity))
-        } else {
-            w.contentView = NSHostingView(rootView: EffectView(scene: scene).ignoresSafeArea())
-        }
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let life = calm ? 1.2 : scene.style.duration
+        let view = EffectNSView(scene: scene)
+        w.contentView = calm ? NSHostingView(rootView: Text(scene.emoji[0]).font(.system(size: 160)).frame(maxWidth: .infinity, maxHeight: .infinity)) : view
         w.setFrame(screen.frame, display: true)
         windows.append(w)
         w.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + life + 0.05) {
-            w.close()
-            windows.removeAll { $0 === w }
+        if !calm { view.play() }
+        let end = Timer(timeInterval: life + 0.05, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                view.stop()
+                Journal.note("effect \(scene.style.rawValue) \(scene.emoji.count) emoji, \(view.frames) frames, visible \(w.occlusionState.contains(.visible)), space \(w.isOnActiveSpace)")
+                w.close()
+                windows.removeAll { $0 === w }
+            }
         }
+        RunLoop.main.add(end, forMode: .common)
     }
 }

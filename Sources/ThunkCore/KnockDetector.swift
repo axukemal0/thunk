@@ -94,7 +94,8 @@ public struct KnockDetector {
                         let scores = classifier?.scores(shape) ?? [:]
                         let known = classifier.map { c in ZoneClassifier.best(scores).map { c.recognises(shape, as: $0.zone) } ?? false } ?? true
                         if known { familiar += 1 }
-                        zoneScores.merge(scores, uniquingKeysWith: +)
+                        let weight = count == 0 ? 1 : 0.4
+                        zoneScores.merge(scores.mapValues { $0 * weight }, uniquingKeysWith: +)
                         events.append(.knock(shape, zone: known ? Self.confident(scores) : nil))
                         count += 1
                         lastKnock = c.start

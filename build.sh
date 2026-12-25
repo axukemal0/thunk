@@ -27,12 +27,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>Thunk</string>
   <key>CFBundleIconFile</key><string>Thunk</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
-  <key>CFBundleVersion</key><string>4</string>
-  <key>CFBundleDevelopmentRegion</key><string>tr</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <key>CFBundleVersion</key><string>5</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Seçtiğin komutlar başka uygulamaları kontrol edebilir.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Commands you choose may control other apps.</string>
 </dict></plist>
 PLIST
 

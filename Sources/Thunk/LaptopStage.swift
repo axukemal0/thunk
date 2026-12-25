@@ -63,6 +63,8 @@ private struct ZoneShape: Shape {
 
 struct LaptopStage: View {
     @ObservedObject var engine: Engine
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @State private var opened = false
 
     private var teachingZone: Zone? { engine.lesson?.zone }
     private var live: Bool { engine.taught || engine.lesson != nil }
@@ -70,16 +72,29 @@ struct LaptopStage: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
-                Canvas { ctx, _ in drawBody(ctx) }
-                ForEach(Zone.allCases, id: \.self) { zoneButton($0) }
-                if live, engine.lesson == nil {
-                    screenText(.screenLeft); screenText(.screenRight)
-                } else if engine.lesson == nil {
-                    wholeText
+                Canvas { ctx, _ in drawBase(ctx) }.allowsHitTesting(false)
+                ForEach([Zone.palmLeft, .palmRight], id: \.self) { zoneButton($0) }
+                ZStack(alignment: .topLeading) {
+                    Canvas { ctx, _ in drawLid(ctx) }.allowsHitTesting(false)
+                    ForEach([Zone.screenLeft, .screenRight], id: \.self) { zoneButton($0) }
+                    if engine.lesson == nil, !engine.correcting {
+                        if engine.taught { screenText(.screenLeft); screenText(.screenRight) } else { wholeText }
+                    }
+                    trace.allowsHitTesting(false)
                 }
-                pulses.allowsHitTesting(false)
+                .rotation3DEffect(.degrees(opened ? 0 : -86), axis: (x: 1, y: 0, z: 0), anchor: UnitPoint(x: 0.5, y: 280 / Laptop.size.height), perspective: 0.45)
+                ForEach(engine.hits) { Ripple(hit: $0) }.allowsHitTesting(false)
             }
             .frame(width: Laptop.size.width, height: Laptop.size.height)
+            .keyframeAnimator(initialValue: 0.0, trigger: engine.hits.last?.id) { view, push in
+                view.rotationEffect(.degrees(push * side * 1.6), anchor: .bottom).offset(y: abs(push) * 7)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    CubicKeyframe(calm ? 0 : 1, duration: 0.06)
+                    SpringKeyframe(0, duration: 0.55, spring: .bouncy(duration: 0.4, extraBounce: 0.2))
+                }
+            }
+            .onAppear { withAnimation(calm ? nil : .spring(duration: 0.9, bounce: 0.22).delay(0.12)) { opened = true } }
 
             HStack(alignment: .top) {
                 palmText(.palmLeft)
@@ -92,16 +107,27 @@ struct LaptopStage: View {
         }
     }
 
-    private func drawBody(_ ctx: GraphicsContext) {
-        let shadow = Path(ellipseIn: CGRect(x: 26, y: 386, width: 508, height: 30))
-        var soft = ctx; soft.addFilter(.blur(radius: 12)); soft.fill(shadow, with: .color(.black.opacity(0.45)))
+    private var side: Double {
+        switch engine.hits.last?.zone {
+        case .screenLeft, .palmLeft: -1
+        case .screenRight, .palmRight: 1
+        case nil: 0
+        }
+    }
 
-        let metal = Gradient(colors: [Color(hex: 0xD6DEDC), Color(hex: 0x9FB0AE)])
+    private func drawLid(_ ctx: GraphicsContext) {
         ctx.fill(Path(roundedRect: Laptop.lid, cornerRadius: 17), with: .color(Color(hex: 0xA9B8B6)))
         ctx.fill(Path(roundedRect: Laptop.lid.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 15.5), with: .color(.black))
         ctx.fill(Path(roundedRect: Laptop.display, cornerRadius: 9),
                  with: .linearGradient(Gradient(colors: [Color(hex: 0x0D3A3F), Color(hex: 0x07252A)]),
                                        startPoint: Laptop.display.origin, endPoint: CGPoint(x: 280, y: 276)))
+    }
+
+    private func drawBase(_ ctx: GraphicsContext) {
+        let shadow = Path(ellipseIn: CGRect(x: 26, y: 386, width: 508, height: 30))
+        var soft = ctx; soft.addFilter(.blur(radius: 12)); soft.fill(shadow, with: .color(.black.opacity(0.45)))
+
+        let metal = Gradient(colors: [Color(hex: 0xD6DEDC), Color(hex: 0x9FB0AE)])
         ctx.fill(Path(CGRect(x: 90, y: 276, width: 380, height: 8)), with: .color(Color(hex: 0x3E4C4B)))
         let lip = Laptop.onDeck(0, 1, Laptop.deckTop, Laptop.deckBottom + 7, radius: 9)
         ctx.fill(lip, with: .color(Color(hex: 0x6F8280)))
@@ -122,54 +148,35 @@ struct LaptopStage: View {
         ctx.stroke(Laptop.onDeck(0.345, 0.655, 346, 394, radius: 6), with: .color(.black.opacity(0.18)), lineWidth: 1)
     }
 
-    private var pulses: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: engine.status != .listening)) { context in
-            let trace = engine.trace, limit = engine.liveThreshold, hits = engine.hits
-            Canvas { ctx, _ in
-                let d = Laptop.display
-                var inside = ctx
-                inside.clip(to: Path(roundedRect: d, cornerRadius: 9))
-                let top = max(limit * 2.4, trace.max() ?? 0), height = 46.0
-                func y(_ g: Double) -> Double { d.maxY - 7 - g / top * height }
-                var wave = Path()
-                for (i, g) in trace.enumerated() {
-                    let p = CGPoint(x: d.minX + d.width * Double(i) / Double(trace.count - 1), y: y(g))
-                    i == 0 ? wave.move(to: p) : wave.addLine(to: p)
-                }
-                inside.stroke(wave, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-                var line = Path()
-                line.move(to: CGPoint(x: d.minX, y: y(limit))); line.addLine(to: CGPoint(x: d.maxX, y: y(limit)))
-                inside.stroke(line, with: .color(.white.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-
-                for h in hits {
-                    let age = context.date.timeIntervalSince(h.date)
-                    guard age >= 0, age < 1.1 else { continue }
-                    let c = Laptop.centre(h.zone), flat = h.zone == .palmLeft || h.zone == .palmRight || h.zone == nil ? 0.42 : 1
-                    for ring in 0..<3 {
-                        let k = age - Double(ring) * 0.11
-                        guard k > 0 else { continue }
-                        let r = (1 - exp(-3.2 * k)) * (80 + 110 * h.strength)
-                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r * flat, width: 2 * r, height: 2 * r * flat)),
-                                   with: .color((h.zone?.color ?? .brass).opacity(max(0, 1 - k / 0.95))), lineWidth: 5 - 1.3 * Double(ring))
-                    }
-                }
-                ctx.fill(UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)
-                    .path(in: CGRect(x: 252, y: d.minY - 1, width: 56, height: 11)), with: .color(.black))
-            }
+    private var trace: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: engine.status != .listening || !engine.visible)) { _ in
+            TraceLine(values: engine.trace, limit: engine.liveThreshold)
         }
+        .frame(width: Laptop.display.width, height: Laptop.display.height)
+        .clipShape(.rect(cornerRadius: 9))
+        .overlay(alignment: .top) {
+            UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5).fill(.black).frame(width: 56, height: 11).offset(y: -1)
+        }
+        .offset(x: Laptop.display.minX, y: Laptop.display.minY)
         .accessibilityHidden(true)
     }
 
     private func zoneButton(_ z: Zone) -> some View {
         let teaching = engine.lesson != nil
-        let on = teaching ? teachingZone == z : engine.taught ? engine.selected == z : false
+        let on = teaching ? teachingZone == z : engine.correcting ? false : engine.taught ? engine.selected == z : false
         let lit = engine.fired.map { $0.zone == z } ?? false
         let color = live ? z.color : Color.brass
         let isScreen = z == .screenLeft || z == .screenRight
-        return Button { engine.selected = z } label: {
+        return Button { if engine.correcting { engine.correct(to: z) } else { engine.selected = z } } label: {
             ZoneShape(zone: z)
                 .fill(color.opacity(on ? (isScreen ? 0.34 : 0.95) : lit ? 0.6 : isScreen ? 0.07 : live ? 0.42 : 0.3))
                 .overlay { ZoneShape(zone: z).stroke(color.opacity(on ? 1 : live ? 0.55 : 0), lineWidth: on ? 2.5 : 1) }
+                .overlay {
+                    if engine.correcting || (teaching && on) {
+                        ZoneShape(zone: z).fill(color).phaseAnimator([0.12, 0.5]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.7) }
+                    }
+                }
+                .overlay { if engine.correcting, isScreen { Text(z.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).position(Laptop.centre(z)) } }
                 .contentShape(ZoneShape(zone: z))
         }
         .buttonStyle(.plain)
@@ -192,7 +199,7 @@ struct LaptopStage: View {
         .allowsHitTesting(false)
     }
     private func palmText(_ z: Zone) -> some View {
-        Button { engine.selected = z } label: {
+        Button { if engine.correcting { engine.correct(to: z) } else { engine.selected = z } } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(z.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(z.color)
                 HStack(spacing: 12) {
@@ -221,12 +228,57 @@ struct LaptopStage: View {
     }
     private var wholeText: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Her yer").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brass)
+            Text("Anywhere").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brass)
             summaries(engine.settings.everywhere, zone: nil)
         }
         .frame(width: Laptop.display.width - 52, height: 150, alignment: .topLeading)
         .offset(x: Laptop.display.minX + 26, y: Laptop.display.minY + 34)
         .allowsHitTesting(false)
+    }
+}
+
+private struct TraceLine: View {
+    let values: [Double]
+    let limit: Double
+    var body: some View {
+        let top = max(limit * 2.4, values.max() ?? 0)
+        ZStack {
+            LineShape(values: values, top: top).stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            LineShape(values: [limit, limit], top: top).stroke(.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+        }
+    }
+}
+
+private struct LineShape: Shape {
+    let values: [Double]
+    let top: Double
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for (i, v) in values.enumerated() {
+            let at = CGPoint(x: r.minX + r.width * Double(i) / Double(max(1, values.count - 1)), y: r.maxY - 7 - v / top * 46)
+            i == 0 ? p.move(to: at) : p.addLine(to: at)
+        }
+        return p
+    }
+}
+
+private struct Ripple: View {
+    let hit: Hit
+    @State private var grown = false
+    var body: some View {
+        let flat = hit.zone == .screenLeft || hit.zone == .screenRight ? 1 : 0.42
+        let size = 170 + 200 * hit.strength
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Ellipse().stroke((hit.zone?.color ?? .brass), lineWidth: grown ? 1 : 6)
+                    .frame(width: size, height: size * flat)
+                    .scaleEffect(grown ? 1 : 0.05)
+                    .opacity(grown ? 0 : 1)
+                    .animation(.easeOut(duration: 0.95).delay(Double(i) * 0.11), value: grown)
+            }
+        }
+        .position(Laptop.centre(hit.zone))
+        .onAppear { grown = true }
     }
 }
 

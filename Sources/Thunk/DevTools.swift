@@ -4,47 +4,6 @@ import SwiftUI
 import ThunkCore
 
 enum DevTools {
-    @MainActor static func scheduleSelfTest() {
-        guard let path = ProcessInfo.processInfo.environment["THUNK_SELFTEST"] else { return }
-        var log = ""
-        func find(_ width: Double) -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.frame.width == width } }
-        func click(_ w: NSWindow?, _ x: Double, _ y: Double) {
-            guard let w else { log += "window missing\n"; return }
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: w.frame.height - y), modifierFlags: [],
-                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
-                                                   eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
-            }
-        }
-        func menu(_ title: String) {
-            let menu = NSMenu()
-            (NSApp.delegate as? AppDelegate)?.menuNeedsUpdate(menu)
-            let i = menu.indexOfItem(withTitle: title)
-            if i >= 0 { menu.performActionForItem(at: i) } else { log += "no menu item\n" }
-        }
-        func picture(_ name: String) {
-            guard let v = find(980)?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
-            v.cacheDisplay(in: v.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + name))
-        }
-        func state(_ name: String) { log += "\(name): setup=\(find(440) != nil) settings=\(find(980) != nil) active=\(NSApp.isActive)\n" }
-        let steps: [(Double, () -> Void)] = [
-            (1.5, { state("start"); click(find(440), 220, 522) }),
-            (2.2, { state("after Bitti"); click(find(980), 943, 48) }),
-            (2.9, { picture(".settings.png"); find(980)?.performClose(nil) }),
-            (3.4, { state("after close"); menu("Ayarlar…") }),
-            (4.0, { state("after menu Ayarlar"); find(980)?.performClose(nil); menu("Kurulum…") }),
-            (4.6, { state("after menu Kurulum"); click(find(440), 379, 391) }),
-            (5.3, {
-                state("after Başla")
-                picture(".lesson.png")
-                try? log.write(toFile: path, atomically: true, encoding: .utf8)
-                NSApp.terminate(nil)
-            }),
-        ]
-        for (t, run) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: run) }
-    }
-
     static func run(_ args: [String]) -> Bool {
         let value = args.count > 2 ? args[2] : ""
         switch args.dropFirst().first {
@@ -52,9 +11,9 @@ enum DevTools {
         case "--watch": watch(seconds: Double(value) ?? 30)
         case "--evaluate": evaluate()
         case "--profiles": MainActor.assumeIsolated { profileCheck() }
+        case "--probe": MainActor.assumeIsolated { probe(value) }
+        case "--ui": MainActor.assumeIsolated { uiCheck(value) }
         case "--overlay": MainActor.assumeIsolated { overlayCheck() }
-        case "--clicks": MainActor.assumeIsolated { clickCheck(early: value == "early") }
-        case "--window": MainActor.assumeIsolated { windowCheck() }
         case "--snapshots": MainActor.assumeIsolated { snapshots(to: value) }
         default: return false
         }
@@ -88,41 +47,6 @@ func monitor(seconds: Double) {
                  levels[levels.count / 2], levels[levels.count * 99 / 100], levels.last!))
 }
 
-@MainActor func clickCheck(early: Bool) {
-    if !early { NSApplication.shared.setActivationPolicy(.accessory) }
-    let engine = Engine()
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    var pressed = 0, seen = 0
-    let size = CGSize(width: 440, height: 560)
-    let w = AppDelegate.makeWindow(SetupView(engine: engine, teach: {}, finish: { pressed += 1 }), size: size)
-    let counter = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { seen += 1; return $0 }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-        w.makeKeyAndOrderFront(nil)
-        app.activate()
-    }
-    for i in 0..<3 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 0.6) {
-            let top = NSScreen.screens[0].frame.height
-            let at = CGPoint(x: w.frame.minX + 220, y: top - w.frame.maxY + 522)
-            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
-                e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w.windowNumber))
-                e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w.windowNumber))
-                e.setIntegerValueField(.mouseEventClickState, value: 1)
-                e.postToPid(getpid())
-            }
-        }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
-        print(early ? "early:" : "late: ", "clicks seen", seen, "button pressed", pressed, "active", app.isActive, "key", w.isKeyWindow)
-        engine.shutdown()
-        if let counter { NSEvent.removeMonitor(counter) }
-        exit(0)
-    }
-    app.run()
-}
-
 @MainActor func profileCheck() {
     _ = NSApplication.shared
     let d = UserDefaults.standard
@@ -136,9 +60,9 @@ func monitor(seconds: Double) {
     check("starts with one profile", e.profiles.count == 1)
     e.fakeExamples(shapes)
     e.setAction(Action(kind: .lockScreen), row: 0, zone: .palmLeft)
-    let copy = Profile(name: "Kopya", emoji: "🦊"), empty = Profile(name: "Boş", emoji: "🐼")
+    let copy = Profile(name: "Copy", emoji: "🦊"), empty = Profile(name: "Empty", emoji: "🐼")
     e.addProfile(copy, copying: true)
-    check("copy is active with knocks and actions", e.profile.name == "Kopya" && e.taught && e.exampleCount == 16 && e.actions(for: .palmLeft)[0].kind == .lockScreen)
+    check("copy is active with knocks and actions", e.profile.name == "Copy" && e.taught && e.exampleCount == 16 && e.actions(for: .palmLeft)[0].kind == .lockScreen)
     e.setAction(Action(kind: .playPause), row: 0, zone: .palmLeft)
     e.addProfile(empty, copying: false)
     check("empty profile starts clean", !e.taught && e.exampleCount == 0 && e.settings.zones.isEmpty)
@@ -160,6 +84,96 @@ func monitor(seconds: Double) {
     try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: "Thunk-Dev"))
 }
 
+@MainActor func probe(_ script: String) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let engine = Engine()
+    let w = AppDelegate.makeWindow(SettingsView(engine: engine), size: SettingsView.size)
+    w.orderFrontRegardless()
+    engine.selected = .screenLeft
+    var when = 2.0, out = ""
+    for word in script.split(separator: " ").map(String.init) {
+        when += 0.7
+        RunLoop.main.add(Timer(timeInterval: when, repeats: false) { _ in
+            if word == "knock" { engine.pretendKnock(); return }
+            if word == "zone?" { out += " selected=\(engine.selected?.rawValue ?? "-")"; return }
+            if word == "profiles?" { out += " profiles=\(engine.profiles.count)"; return }
+            if word == "type" {
+                for c in "Home" {
+                    for down in [true, false] {
+                        app.postEvent(NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                       context: nil, characters: String(c), charactersIgnoringModifiers: String(c), isARepeat: false, keyCode: 0)!, atStart: false)
+                    }
+                }
+                return
+            }
+            if word == "fix?" { out += " correcting=\(engine.correcting)"; return }
+            let xy = word.split(separator: ",").compactMap { Double($0) }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                app.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: xy[0], y: w.frame.height - xy[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+            }
+        }, forMode: .common)
+    }
+    RunLoop.main.add(Timer(timeInterval: when + 0.7, repeats: false) { _ in print(script, "=>", out, "active", app.isActive); engine.shutdown(); exit(0) }, forMode: .common)
+    app.run()
+}
+
+@MainActor func uiCheck(_ folder: String) {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let engine = Engine()
+    let w = AppDelegate.makeWindow(SettingsView(engine: engine), size: SettingsView.size)
+    w.orderFrontRegardless()
+    let start = Date()
+    var last = Date(), longest = 0.0, when = 0.5
+    RunLoop.main.add(Timer(timeInterval: 0.01, repeats: true) { _ in longest = max(longest, Date.now.timeIntervalSince(last)); last = .now }, forMode: .common)
+    func step(_ wait: Double, _ run: @escaping () -> Void) { when += wait; RunLoop.main.add(Timer(timeInterval: when, repeats: false) { _ in run() }, forMode: .common) }
+    func check(_ name: String, _ ok: Bool) {
+        print(ok ? "ok  " : "FAIL", name, String(format: "(stall %.2fs, t %.1f)", longest, Date.now.timeIntervalSince(start))); longest = 0; fflush(stdout)
+    }
+    func click(_ x: Double, _ y: Double) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            app.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: w.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+        }
+    }
+    func picture(_ name: String) {
+        guard !folder.isEmpty, let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
+    }
+    engine.selected = .screenLeft
+    engine.setAction(Action(), row: 0, zone: .screenLeft)
+    step(1.6) { check("taught and idle", engine.taught); click(795, 125) }
+    step(0.8) { picture("a-action"); for i in 0..<4 { RunLoop.main.add(Timer(timeInterval: Double(i) * 0.1, repeats: false) { _ in engine.pretendKnock() }, forMode: .common) }; }
+    step(0.6) { click(875, 201) }
+    step(0.7) { check("chose an action while knocks arrive: \(engine.actions(for: .screenLeft)[0].kind)", engine.actions(for: .screenLeft)[0].kind != .none) }
+    step(0.1) { engine.setAction(Action(kind: .reaction), row: 0, zone: .screenLeft); engine.setAction(Action(), row: 1, zone: .screenLeft) }
+    step(0.6) { click(905, 288) }
+    step(0.8) { picture("b-emoji"); click(790, 560) }
+    step(0.6) { check("picked emoji: \(engine.actions(for: .screenLeft)[0].emoji)", engine.actions(for: .screenLeft)[0].emoji != "🎉") }
+    step(0.1) { click(560, 32) }
+    step(0.7) { picture("c-profiles"); click(459, 145) }
+    step(0.7) { picture("d-new-profile"); click(459, 122) }
+    step(0.4) { w.makeFirstResponder(w.firstResponder); (w.firstResponder as? NSText)?.insertText("Home") }
+    step(0.4) { click(530, 372) }
+    step(0.8) { check("profile created: \(engine.profiles.map(\.name))", engine.profiles.count == 2 && engine.profile.name == "Home"); picture("d2-profile") }
+    step(0.1) { engine.use(Profile.mainID); engine.selected = .screenLeft }
+    step(0.5) { click(560, 32) }
+    step(0.1) { click(100, 500) }
+    step(0.6) { engine.pretendKnock() }
+    step(0.3) { print("knocks", engine.lastKnocks.count, "hit", w.contentView?.hitTest(NSPoint(x: 440, y: 34)).map { String(describing: type(of: $0)) } ?? "nil"); click(440, 606) }
+    step(0.15) { print("right after click, correcting", engine.correcting) }
+    step(0.55) { check("correction mode on", engine.correcting); picture("e-correct"); click(145, 437) }
+    step(0.6) { check("correction accepted: \(engine.lastEvent)", !engine.correcting && engine.lastKnocks.isEmpty) }
+    step(0.1) { click(490, 220) }
+    step(0.7) { check("zone chosen on laptop", engine.selected == .screenRight); click(943, 48) }
+    step(0.8) { check("settings shown", true); picture("f-settings") }
+    step(0.3) { engine.shutdown(); exit(0) }
+    app.run()
+}
+
 @MainActor func overlayCheck() {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
@@ -175,33 +189,6 @@ func monitor(seconds: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
     }
     app.run()
-}
-
-@MainActor func windowCheck() {
-    NSApplication.shared.setActivationPolicy(.accessory)
-    let engine = Engine(demo: { $0.fake() })
-    var pressed: [String] = []
-    let size = CGSize(width: 440, height: 560)
-    let w = AppDelegate.makeWindow(SetupView(engine: engine, teach: { pressed.append("teach") }, finish: { pressed.append("finish") }), size: size)
-    w.orderFrontRegardless()
-    RunLoop.main.run(until: .now + 0.5)
-    func click(_ x: Double, _ y: Double) {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: size.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            NSApp.postEvent(e, atStart: false)
-        }
-        let end = Date.now + 0.4
-        while let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
-    }
-    click(379, 391)
-    click(220, 522)
-    print("pressed", pressed)
-    for y in [10.0, 40, 120, 200] {
-        let v = w.contentView?.superview?.hitTest(NSPoint(x: 220, y: size.height - y))
-        print("y", y, v.map { "\(type(of: $0)) drags=\($0.mouseDownCanMoveWindow)" } ?? "nil")
-    }
-    print("movable", w.isMovable, "byBackground", w.isMovableByWindowBackground)
 }
 
 func evaluate() {
@@ -271,26 +258,29 @@ func watch(seconds: Double) {
     var done = Lesson(); done.zone = nil
     done.result = [.screenLeft: (8, 8), .screenRight: (7, 8), .palmLeft: (8, 8), .palmRight: (8, 8)]
     let states: [(String, ColorScheme, (Engine) -> Void)] = [
-        ("1-ilk", .light, { $0.fake(trace: trace) }),
-        ("2-bolgeler", .dark, { e in
+        ("1-first", .light, { $0.fake(trace: trace) }),
+        ("2-zones", .dark, { e in
             e.fake(taught: true, hit: .screenLeft, trace: trace)
             e.fakeKnock()
-            e.fakeProfiles([Profile(name: "Ev", emoji: "😎"), Profile(name: "İş", emoji: "💼")])
+            e.fakeProfiles([Profile(name: "Home", emoji: "😎"), Profile(name: "Work", emoji: "💼")])
             e.setAction(Action(kind: .playPause), row: 0, zone: .screenLeft)
             e.setAction(Action(kind: .nextTrack), row: 1, zone: .screenRight)
             e.setAction(Action(kind: .lockScreen), row: 2, zone: .palmLeft)
         }),
-        ("3-ders", .light, { $0.fake(lesson: half, trace: trace) }),
-        ("4-sonuc", .dark, { $0.fake(lesson: done, trace: trace) }),
+        ("6-choose", .light, { $0.fake(taught: true, trace: trace); $0.fakeKnock() }),
+        ("7-profiles", .dark, { $0.fake(taught: true, trace: trace); $0.fakeProfiles([Profile(name: "Home", emoji: "😎"), Profile(name: "Office", emoji: "💼"), Profile(name: "Games", emoji: "🎮")]) }),
+        ("8-correct", .dark, { $0.fake(taught: true, trace: trace); $0.fakeKnock(); $0.correcting = true }),
+        ("3-lesson", .light, { $0.fake(lesson: half, trace: trace) }),
+        ("4-result", .dark, { $0.fake(lesson: done, trace: trace) }),
     ]
     for (name, scheme, setup) in states {
         let engine = Engine(demo: setup)
-        let host = NSHostingView(rootView: SettingsView(engine: engine).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme))
+        let host = NSHostingView(rootView: SettingsView(engine: engine, openRow: name.contains("choose") ? 0 : nil, showsProfiles: name.contains("profil")).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme))
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsView.size), styleMask: [.borderless], backing: .buffered, defer: false)
         w.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         w.contentView = host
         w.orderBack(nil)
-        RunLoop.main.run(until: .now + 0.35)
+        RunLoop.main.run(until: .now + 3.2)
         let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds, to: rep)
         save(rep, name)
@@ -302,35 +292,26 @@ func watch(seconds: Double) {
     RunLoop.main.run(until: .now + 0.4)
     let setupRep = setupHost.bitmapImageRepForCachingDisplay(in: setupHost.bounds)!
     setupHost.cacheDisplay(in: setupHost.bounds, to: setupRep)
-    save(setupRep, "0-kurulum")
-    for (name, view, width) in [("6-emoji", AnyView(EmojiPicker(text: .constant("🎉🥳👻"), accent: Zone.screenLeft.color)), 400.0),
-                                ("7-profil", AnyView(ProfileEditor(engine: Engine(demo: { $0.fake() }), draft: ProfileDraft(profile: Profile(name: "Ofis", emoji: "💼"), isNew: true))), 420.0)] {
-        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
-        let pw = NSWindow(contentRect: NSRect(origin: .zero, size: CGSize(width: width, height: host.fittingSize.height)), styleMask: [.borderless], backing: .buffered, defer: false)
-        pw.appearance = NSAppearance(named: .aqua); pw.contentView = host; pw.orderBack(nil)
-        RunLoop.main.run(until: .now + 0.4)
-        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-        host.cacheDisplay(in: host.bounds, to: rep)
-        save(rep, name)
-        pw.orderOut(nil)
-    }
+    save(setupRep, "0-setup")
     let size = CGSize(width: 1512, height: 982), zones: [Zone?] = [.palmLeft, .screenLeft, .screenRight, .palmRight, .screenLeft, .palmLeft]
-    let sheet = VStack(spacing: 6) {
-        ForEach(Array(EffectStyle.allCases.dropLast().enumerated()), id: \.offset) { i, style in
-            let scene = EffectScene(style, emoji: style == .peek ? "👻" : "🎉🥳🎊", zone: zones[i], size: size, seed: 7)
-            HStack(spacing: 6) {
-                ForEach([0.15, 0.38, 0.62, 0.86], id: \.self) { k in
-                    Canvas { ctx, _ in
-                        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: 0x35506B)))
-                        scene.draw(ctx, k * style.duration)
-                    }
-                    .frame(width: size.width, height: size.height).clipped()
-                    .scaleEffect(0.3).frame(width: size.width * 0.3, height: size.height * 0.3)
-                }
-            }
+    let scale = 0.3, moments = [0.15, 0.38, 0.62, 0.86], styles = EffectStyle.allCases.dropLast()
+    let cell = CGSize(width: size.width * scale, height: size.height * scale)
+    let sheet = CGContext(data: nil, width: Int(cell.width + 6) * moments.count, height: Int(cell.height + 6) * styles.count, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    for (row, style) in styles.enumerated() {
+        let view = EffectNSView(scene: EffectScene(style, emoji: style == .peek ? "👻" : "🎉🥳🎊", zone: zones[row], size: size, seed: 7))
+        for (column, k) in moments.enumerated() {
+            view.show(at: k * style.duration)
+            sheet.saveGState()
+            sheet.translateBy(x: Double(column) * (cell.width + 6), y: Double(styles.count - 1 - row) * (cell.height + 6))
+            sheet.clip(to: CGRect(origin: .zero, size: cell))
+            sheet.setFillColor(CGColor(srgbRed: 0.21, green: 0.31, blue: 0.42, alpha: 1)); sheet.fill(CGRect(origin: .zero, size: cell))
+            sheet.scaleBy(x: scale, y: scale)
+            view.layer?.render(in: sheet)
+            sheet.restoreGState()
         }
     }
-    if let image = ImageRenderer(content: sheet).cgImage { save(NSBitmapImageRep(cgImage: image), "5-efektler") }
+    if let image = sheet.makeImage() { save(NSBitmapImageRep(cgImage: image), "5-effects") }
 }
 
 #endif

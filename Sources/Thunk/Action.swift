@@ -9,20 +9,20 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .none: "Hiçbir şey yapma"
-        case .muteOutput: "Sesi kapat / aç"
-        case .muteMic: "Mikrofonu kapat / aç"
-        case .playPause: "Oynat / duraklat"
-        case .nextTrack: "Sonraki parça"
-        case .previousTrack: "Önceki parça"
-        case .screenshot: "Ekran görüntüsü aracı"
-        case .lockScreen: "Ekranı kilitle"
-        case .keyShortcut: "Klavye kısayolu"
-        case .openApp: "Uygulama aç"
-        case .openURL: "Web sayfası aç"
-        case .runShortcut: "Kestirme çalıştır"
-        case .shell: "Terminal komutu"
-        case .reaction: "Emoji efekti"
+        case .none: "Do nothing"
+        case .muteOutput: "Mute sound"
+        case .muteMic: "Mute microphone"
+        case .playPause: "Play / pause"
+        case .nextTrack: "Next track"
+        case .previousTrack: "Previous track"
+        case .screenshot: "Screenshot tool"
+        case .lockScreen: "Lock screen"
+        case .keyShortcut: "Keyboard shortcut"
+        case .openApp: "Open app"
+        case .openURL: "Open web page"
+        case .runShortcut: "Run Shortcut"
+        case .shell: "Terminal command"
+        case .reaction: "Emoji effect"
         }
     }
 
@@ -69,7 +69,7 @@ struct Action: Codable, Equatable {
 
     var summary: String {
         switch kind {
-        case .none: "Boş"
+        case .none: "Empty"
         case .keyShortcut where keyCode != nil: keyLabel
         case .openApp where !appPath.isEmpty: FileManager.default.displayName(atPath: appPath)
         case .openURL where !url.isEmpty: url
@@ -82,7 +82,7 @@ struct Action: Codable, Equatable {
 
 enum ActionRunner {
     @MainActor static func run(_ a: Action, from zone: Zone? = nil) -> String? {
-        if a.kind.needsAccessibility, !AXIsProcessTrusted() { return "Bu eylem için Erişilebilirlik izni gerekiyor." }
+        if a.kind.needsAccessibility, !AXIsProcessTrusted() { return "This action needs Accessibility permission." }
         switch a.kind {
         case .none: break
         case .muteOutput:
@@ -96,22 +96,22 @@ enum ActionRunner {
                                                configuration: .init())
         case .lockScreen: press(12, [.maskControl, .maskCommand])
         case .keyShortcut:
-            guard let code = a.keyCode else { return "Önce bir kısayol kaydet." }
+            guard let code = a.keyCode else { return "Record a shortcut first." }
             press(code, cgFlags(a.modifiers))
         case .openApp:
-            guard FileManager.default.fileExists(atPath: a.appPath) else { return "Önce bir uygulama seç." }
+            guard FileManager.default.fileExists(atPath: a.appPath) else { return "Choose an app first." }
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: a.appPath), configuration: .init())
         case .openURL:
             let text = a.url.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty, let url = URL(string: text.contains("://") ? text : "https://" + text) else {
-                return "Geçerli bir adres yaz."
+                return "Enter a valid address."
             }
             NSWorkspace.shared.open(url)
         case .runShortcut:
-            guard !a.shortcutName.isEmpty else { return "Önce bir kestirme seç." }
+            guard !a.shortcutName.isEmpty else { return "Choose a Shortcut first." }
             return launch("/usr/bin/shortcuts", ["run", a.shortcutName])
         case .shell:
-            guard !a.command.isEmpty else { return "Önce bir komut yaz." }
+            guard !a.command.isEmpty else { return "Enter a command first." }
             return launch("/bin/zsh", ["-lc", a.command])
         case .reaction: Reaction.play(a.effect ?? .fireworks, emoji: a.emoji, from: zone)
         }

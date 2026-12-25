@@ -12,28 +12,26 @@ struct SetupView: View {
             VStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
                 Text("Thunk").font(.system(size: 30, weight: .bold)).fontWidth(.expanded).foregroundStyle(.white)
-                Text("MacBook'una vur, gerisini o yapsın.").foregroundStyle(.white.opacity(0.8))
+                Text("Knock on your MacBook. It does the rest.").foregroundStyle(.white.opacity(0.8))
             }
             .frame(maxWidth: .infinity).padding(.top, 40).padding(.bottom, 26)
+            .background(WindowHandle())
             .background(LinearGradient(colors: [Color(hex: 0x1A6B69), Color(hex: 0x0B3B40)], startPoint: .top, endPoint: .bottom))
-            .contentShape(.rect)
-            .gesture(WindowDragGesture())
-            .allowsWindowActivationEvents(true)
 
             VStack(spacing: 20) {
-                step(1, "Uygulamalar'a kopyala", "İsteğe bağlı, buradan da çalışır.", done: installed, button: "Kopyala") {
+                step(1, "Copy to Applications", "Optional. It also works from here.", done: installed, button: "Copy") {
                     problem = Installer.install()
                     installed = Installer.isInstalled
                 }
-                step(2, "İzin ver", "Açılan listede Thunk'ı aç. Tuş gönderir, yazarken susar.", done: engine.trusted, button: "İzin ver") {
+                step(2, "Allow", "Turn on Thunk in the list. Lets it send keys and stay quiet while you type.", done: engine.trusted, button: "Allow") {
                     engine.requestPermission()
                 }
-                step(3, "Bölgeleri öğret", "Dört yere sekizer kez vur.", done: engine.taught, button: "Başla", action: teach)
+                step(3, "Teach the zones", "Knock eight times in each of four places.", done: engine.taught, button: "Start", action: teach)
                 if let problem { Text(problem).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             }
             .padding(28)
             Spacer(minLength: 0)
-            Button(action: finish) { Text("Bitti").frame(maxWidth: .infinity) }
+            Button(action: finish) { Text("Done").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).tint(Color(hex: 0x1A6B69)).controlSize(.large)
                 .padding(.horizontal, 28).padding(.bottom, 24)
         }
@@ -70,7 +68,7 @@ struct SetupView: View {
         do {
             if files.fileExists(atPath: target.path) { try files.trashItem(at: target, resultingItemURL: nil) }
             try files.copyItem(at: Bundle.main.bundleURL, to: target)
-        } catch { return "Kopyalanamadı: \(error.localizedDescription)" }
+        } catch { return "Could not copy: \(error.localizedDescription)" }
         let options = NSWorkspace.OpenConfiguration()
         options.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: target, configuration: options) { app, _ in

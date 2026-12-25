@@ -30,10 +30,10 @@ private final class SensorState: @unchecked Sendable {
 extension Zone {
     var title: String {
         switch self {
-        case .screenLeft: "Ekranın solu"
-        case .screenRight: "Ekranın sağı"
-        case .palmLeft: "Trackpad'in solu"
-        case .palmRight: "Trackpad'in sağı"
+        case .screenLeft: "Screen left"
+        case .screenRight: "Screen right"
+        case .palmLeft: "Trackpad left"
+        case .palmRight: "Trackpad right"
         }
     }
 }
@@ -69,18 +69,20 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     @Published var settings: Settings { didSet { if settings != oldValue { settingsChanged(from: oldValue) } } }
     @Published var selected: Zone?
     @Published private(set) var status = Status.paused
-    @Published private(set) var lastEvent = "Vuruş bekleniyor"
+    @Published private(set) var lastEvent = "Waiting for a knock"
     @Published private(set) var problem: String?
     @Published private(set) var fired: (zone: Zone?, row: Int)?
     @Published private(set) var hits: [Hit] = []
     @Published private(set) var lesson: Lesson?
     @Published private(set) var taught = false
     @Published private(set) var lastKnocks: [KnockShape] = []
+    @Published var correcting = false
+    @Published var visible = true
     private var incoming: [KnockShape] = []
     private var incomingDate = Date.distantPast
     @Published private(set) var trusted = AXIsProcessTrusted()
 
-    @Published private(set) var profiles = [Profile(id: Profile.mainID, name: "Ben", emoji: "🙂")]
+    @Published private(set) var profiles = [Profile(id: Profile.mainID, name: "Me", emoji: "🙂")]
     @Published private(set) var activeID = Profile.mainID
     var profile: Profile { profiles.first { $0.id == activeID } ?? profiles[0] }
 
@@ -160,16 +162,26 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     var liveThreshold: Double { lesson == nil ? settings.threshold : Self.lessonThreshold }
     func shutdown() { sensor.stop() }
 
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            objectWillChange.send()
-            do { newValue ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
-            catch { problem = "Girişte açma ayarı değişmedi: \(error.localizedDescription)" }
+    @Published private(set) var launchesAtLogin = false
+    func readLaunchAtLogin() {
+        Task.detached {
+            let on = SMAppService.mainApp.status == .enabled
+            await MainActor.run { self.launchesAtLogin = on }
         }
+    }
+    func setLaunchAtLogin(_ on: Bool) {
+        do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister(); launchesAtLogin = on }
+        catch { problem = "Could not change the login setting: \(error.localizedDescription)" }
     }
 
     #if DEBUG
+    func pretendKnock() {
+        hit(.palmLeft, 0.2)
+        lastEvent = "test \(Date.now.timeIntervalSince1970)"
+        fired = (.screenLeft, 0)
+        lastKnocks = [KnockShape(rows: [], peak: 0.2, tail: 0.1)]
+        problem = nil
+    }
     func fakeKnock() { lastKnocks = [KnockShape(rows: [], peak: 0.2, tail: 0.1)] }
     func fakeProfiles(_ p: [Profile]) { profiles = p; activeID = p[0].id }
     var exampleCount: Int { examples.values.reduce(0) { $0 + $1.count } }
@@ -177,7 +189,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     func fake(taught: Bool = false, lesson: Lesson? = nil, hit: Zone? = nil, trace: [Double] = []) {
         self.taught = taught; self.lesson = lesson; status = .listening; trusted = true
         if taught { selected = hit ?? .screenLeft }
-        if let hit { hits = [Hit(zone: hit, strength: 0.8)]; lastEvent = "\(hit.title), çift vuruş"; fired = (hit, 1) }
+        if let hit { hits = [Hit(zone: hit, strength: 0.8)]; lastEvent = "\(hit.title), double knock"; fired = (hit, 1) }
         if !trace.isEmpty { state.trace = trace }
     }
     #endif
@@ -193,6 +205,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         }
         lesson = l
         problem = nil
+        correcting = false
         pushConfig()
     }
     func undoLastKnock() {
@@ -216,6 +229,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         pushConfig()
     }
     func correct(to zone: Zone) {
+        correcting = false
         guard taught, lesson == nil, !lastKnocks.isEmpty else { return }
         examples[zone] = Array((examples[zone, default: []] + lastKnocks).suffix(Self.mostExamples))
         lastKnocks = []
@@ -223,7 +237,8 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         teach()
         pushConfig()
         hit(zone, settings.threshold * 4)
-        lastEvent = "Öğrendi: \(zone.title)"
+        lastEvent = "Learned: \(zone.title)"
+        Journal.note("corrected to \(zone.rawValue)")
     }
     private static let mostExamples = 32
 
@@ -274,10 +289,11 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         examples = Self.loadExamples(id)
         selected = nil
         problem = nil
+        correcting = false
         lastKnocks = []
         teach()
         pushConfig()
-        lastEvent = "\(profile.emoji) \(profile.name) profili açık"
+        lastEvent = "\(profile.emoji) \(profile.name) is active"
         saveProfiles()
     }
 
@@ -370,16 +386,19 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     private func perform(_ count: Int, _ zone: Zone?, _ knocks: [KnockShape]) {
         guard settings.enabled, lesson == nil else { return }
         lastKnocks = knocks
+        Journal.note("pattern \(count) zone \(zone?.rawValue ?? "unsure") peaks \(knocks.map { Self.format($0.peak) }.joined(separator: " "))")
         let row = min(count, 3) - 1
-        let name = ["Tek", "Çift", "Üçlü"][row] + " vuruş"
+        let name = ["Single", "Double", "Triple"][row] + " knock"
         if taught, zone == nil {
-            lastEvent = "\(name), ama yeri anlaşılmadı"
+            lastEvent = "\(name), but the place was unclear"
             return
         }
-        lastEvent = zone.map { "\($0.title), \(name.lowercased(with: Locale(identifier: "tr")))" } ?? name
+        lastEvent = zone.map { "\($0.title), \(name.lowercased())" } ?? name
         fired = (zone, row)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.fired = nil }
-        problem = ActionRunner.run(actions(for: zone)[row], from: zone)
+        let action = actions(for: zone)[row]
+        Journal.note("action \(action.kind.rawValue)")
+        problem = ActionRunner.run(action, from: zone)
     }
 
     static func format(_ g: Double) -> String { g.formatted(.number.precision(.fractionLength(2))) }
@@ -415,7 +434,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     private func updateSensor() {
         guard settings.enabled else { sensor.stop(); status = .paused; return }
         do { try sensor.start(); status = .listening }
-        catch MotionSensor.Failure.notFound { status = .failed("Bu Mac'te hareket sensörü bulunamadı.") }
-        catch { status = .failed("Sensör açılamadı (\(error)).") }
+        catch MotionSensor.Failure.notFound { status = .failed("No motion sensor found on this Mac.") }
+        catch { status = .failed("Could not open the sensor (\(error)).") }
     }
 }
