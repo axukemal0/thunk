@@ -26,12 +26,13 @@ func writeIcon(to path: String) {
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    private let engine = Engine()
+    private lazy var engine = Engine()
     private var statusItem: NSStatusItem!
     private var window: NSWindow?
     private var setup: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        _ = engine
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { drawKnocker(in: $0, color: .black, line: 1.7); return true }
         icon.isTemplate = true
@@ -143,9 +144,13 @@ if args.count == 3, args[1] == "--write-icon" {
     if DevTools.run(args) { exit(0) }
     #endif
     MainActor.assumeIsolated {
+        let app = NSApplication.shared
         let delegate = AppDelegate()
-        NSApplication.shared.delegate = delegate
-        NSApplication.shared.setActivationPolicy(.accessory)
-        withExtendedLifetime(delegate) { NSApplication.shared.run() }
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        #if DEBUG
+        DevTools.scheduleSelfTest()
+        #endif
+        withExtendedLifetime(delegate) { app.run() }
     }
 }

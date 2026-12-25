@@ -4,12 +4,54 @@ import SwiftUI
 import ThunkCore
 
 enum DevTools {
+    @MainActor static func scheduleSelfTest() {
+        guard let path = ProcessInfo.processInfo.environment["THUNK_SELFTEST"] else { return }
+        var log = ""
+        func find(_ width: Double) -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.frame.width == width } }
+        func click(_ w: NSWindow?, _ x: Double, _ y: Double) {
+            guard let w else { log += "window missing\n"; return }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: w.frame.height - y), modifierFlags: [],
+                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
+                                                   eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+            }
+        }
+        func menu(_ title: String) {
+            let menu = NSMenu()
+            (NSApp.delegate as? AppDelegate)?.menuNeedsUpdate(menu)
+            let i = menu.indexOfItem(withTitle: title)
+            if i >= 0 { menu.performActionForItem(at: i) } else { log += "no menu item\n" }
+        }
+        func picture(_ name: String) {
+            guard let v = find(980)?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path + name))
+        }
+        func state(_ name: String) { log += "\(name): setup=\(find(440) != nil) settings=\(find(980) != nil) active=\(NSApp.isActive)\n" }
+        let steps: [(Double, () -> Void)] = [
+            (1.5, { state("start"); click(find(440), 220, 522) }),
+            (2.2, { state("after Bitti"); click(find(980), 943, 48) }),
+            (2.9, { picture(".settings.png"); find(980)?.performClose(nil) }),
+            (3.4, { state("after close"); menu("Ayarlar…") }),
+            (4.0, { state("after menu Ayarlar"); find(980)?.performClose(nil); menu("Kurulum…") }),
+            (4.6, { state("after menu Kurulum"); click(find(440), 379, 391) }),
+            (5.3, {
+                state("after Başla")
+                picture(".lesson.png")
+                try? log.write(toFile: path, atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }),
+        ]
+        for (t, run) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: run) }
+    }
+
     static func run(_ args: [String]) -> Bool {
         let value = args.count > 2 ? args[2] : ""
         switch args.dropFirst().first {
         case "--monitor": monitor(seconds: Double(value) ?? 10)
         case "--watch": watch(seconds: Double(value) ?? 30)
         case "--evaluate": evaluate()
+        case "--clicks": MainActor.assumeIsolated { clickCheck(early: value == "early") }
         case "--window": MainActor.assumeIsolated { windowCheck() }
         case "--snapshots": MainActor.assumeIsolated { snapshots(to: value) }
         default: return false
@@ -42,6 +84,41 @@ func monitor(seconds: Double) {
     guard !levels.isEmpty else { print("no samples"); exit(1) }
     print(String(format: "samples=%d (%.0f Hz) median=%.4f g p99=%.4f g max=%.4f g", samples, Double(samples) / seconds,
                  levels[levels.count / 2], levels[levels.count * 99 / 100], levels.last!))
+}
+
+@MainActor func clickCheck(early: Bool) {
+    if !early { NSApplication.shared.setActivationPolicy(.accessory) }
+    let engine = Engine()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    var pressed = 0, seen = 0
+    let size = CGSize(width: 440, height: 560)
+    let w = AppDelegate.makeWindow(SetupView(engine: engine, teach: {}, finish: { pressed += 1 }), size: size)
+    let counter = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { seen += 1; return $0 }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        w.makeKeyAndOrderFront(nil)
+        app.activate()
+    }
+    for i in 0..<3 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 0.6) {
+            let top = NSScreen.screens[0].frame.height
+            let at = CGPoint(x: w.frame.minX + 220, y: top - w.frame.maxY + 522)
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
+                e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w.windowNumber))
+                e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w.windowNumber))
+                e.setIntegerValueField(.mouseEventClickState, value: 1)
+                e.postToPid(getpid())
+            }
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+        print(early ? "early:" : "late: ", "clicks seen", seen, "button pressed", pressed, "active", app.isActive, "key", w.isKeyWindow)
+        engine.shutdown()
+        if let counter { NSEvent.removeMonitor(counter) }
+        exit(0)
+    }
+    app.run()
 }
 
 @MainActor func windowCheck() {

@@ -147,6 +147,7 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
     func requestPermission() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     var trace: [Double] { state.lock.lock(); defer { state.lock.unlock() }; return state.trace }
