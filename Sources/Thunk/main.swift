@@ -1,0 +1,142 @@
+import AppKit
+import SwiftUI
+import ThunkCore
+
+func drawKnocker(in r: CGRect, color: NSColor, line: CGFloat) {
+    color.set()
+    let u = r.width
+    let plate = CGRect(x: r.midX - u * 0.13, y: r.minY + u * 0.70, width: u * 0.26, height: u * 0.26)
+    NSBezierPath(ovalIn: plate).fill()
+    let ring = NSBezierPath(ovalIn: CGRect(x: r.midX - u * 0.30, y: r.minY + u * 0.13, width: u * 0.60, height: u * 0.60))
+    ring.lineWidth = line
+    ring.stroke()
+    NSBezierPath(ovalIn: CGRect(x: r.midX - u * 0.12, y: r.minY + u * 0.02, width: u * 0.24, height: u * 0.24)).fill()
+}
+
+func writeIcon(to path: String) {
+    let px = 1024
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let door = NSBezierPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+    NSGradient(starting: NSColor(srgbRed: 0.10, green: 0.42, blue: 0.40, alpha: 1),
+               ending: NSColor(srgbRed: 0.04, green: 0.25, blue: 0.26, alpha: 1))!.draw(in: door, angle: -90)
+    drawKnocker(in: CGRect(x: 232, y: 225, width: 560, height: 560), color: NSColor(srgbRed: 0.94, green: 0.76, blue: 0.40, alpha: 1), line: 58)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let engine = Engine()
+    private var statusItem: NSStatusItem!
+    private var window: NSWindow?
+    private var setup: NSWindow?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { drawKnocker(in: $0, color: .black, line: 1.7); return true }
+        icon.isTemplate = true
+        icon.accessibilityDescription = "Thunk"
+        statusItem.button?.image = icon
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        let main = NSMenu(), app = NSMenuItem(), edit = NSMenuItem()
+        app.submenu = NSMenu()
+        app.submenu?.addItem(withTitle: "Pencereyi Kapat", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.submenu?.addItem(withTitle: "Thunk'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        edit.submenu = NSMenu(title: "Düzen")
+        for (title, sel, key) in [("Kes", "cut:", "x"), ("Kopyala", "copy:", "c"), ("Yapıştır", "paste:", "v"), ("Tümünü Seç", "selectAll:", "a")] {
+            edit.submenu?.addItem(withTitle: title, action: Selector(sel), keyEquivalent: key)
+        }
+        main.items = [app, edit]
+        NSApp.mainMenu = main
+
+        if !UserDefaults.standard.bool(forKey: "setupDone") { showSetup() }
+    }
+
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if setup != nil { showSetup() } else { showSettings() }
+        return false
+    }
+    func applicationWillTerminate(_ n: Notification) { engine.shutdown() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let info = switch engine.status {
+        case .listening: engine.lastEvent
+        case .paused: "Duraklatıldı"
+        case .failed(let why): why
+        }
+        menu.addItem(withTitle: info, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        add(menu, engine.settings.enabled ? "Duraklat" : "Dinlemeye Başla", #selector(toggle), "")
+        add(menu, "Ayarlar…", #selector(showSettings), ",")
+        add(menu, "Kurulum…", #selector(showSetup), "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Thunk'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+    private func add(_ menu: NSMenu, _ title: String, _ sel: Selector, _ key: String) {
+        menu.addItem(withTitle: title, action: sel, keyEquivalent: key).target = self
+    }
+
+    func windowWillClose(_ n: Notification) {
+        if n.object as? NSWindow === setup { setup = nil } else { window = nil }
+    }
+
+    @objc private func toggle() { engine.settings.enabled.toggle() }
+
+    @objc func showSettings() {
+        if window == nil { window = makeWindow(SettingsView(engine: engine), size: SettingsView.size) }
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showSetup() {
+        if setup == nil {
+            setup = makeWindow(SetupView(engine: engine, teach: { [weak self] in
+                self?.finishSetup()
+                self?.engine.startLesson()
+            }, finish: { [weak self] in self?.finishSetup() }), size: CGSize(width: 440, height: 560))
+        }
+        NSApp.activate()
+        setup?.makeKeyAndOrderFront(nil)
+    }
+
+    private func finishSetup() {
+        UserDefaults.standard.set(true, forKey: "setupDone")
+        setup?.close()
+        showSettings()
+    }
+
+    private func makeWindow<V: View>(_ view: V, size: CGSize) -> NSWindow {
+        let host = NSHostingView(rootView: view)
+        host.safeAreaRegions = []
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        w.title = "Thunk"
+        w.contentView = host
+        w.setContentSize(size)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.center()
+        return w
+    }
+}
+
+let args = CommandLine.arguments
+if args.count == 3, args[1] == "--write-icon" {
+    writeIcon(to: args[2])
+} else {
+    #if DEBUG
+    if DevTools.run(args) { exit(0) }
+    #endif
+    MainActor.assumeIsolated {
+        let delegate = AppDelegate()
+        NSApplication.shared.delegate = delegate
+        NSApplication.shared.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { NSApplication.shared.run() }
+    }
+}
