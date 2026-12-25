@@ -81,20 +81,24 @@ func writeIcon(to path: String) {
     }
 
     func windowWillClose(_ n: Notification) {
-        if n.object as? NSWindow === setup { setup = nil } else { window = nil }
+        if n.object as? NSWindow === setup {
+            setup = nil
+            UserDefaults.standard.set(true, forKey: "setupDone")
+        } else { window = nil }
+        if setup == nil, window == nil { NSApp.setActivationPolicy(.accessory) }
     }
 
     @objc private func toggle() { engine.settings.enabled.toggle() }
 
     @objc func showSettings() {
-        if window == nil { window = makeWindow(SettingsView(engine: engine), size: SettingsView.size) }
+        if window == nil { window = open(SettingsView(engine: engine), size: SettingsView.size) }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func showSetup() {
         if setup == nil {
-            setup = makeWindow(SetupView(engine: engine, teach: { [weak self] in
+            setup = open(SetupView(engine: engine, teach: { [weak self] in
                 self?.finishSetup()
                 self?.engine.startLesson()
             }, finish: { [weak self] in self?.finishSetup() }), size: CGSize(width: 440, height: 560))
@@ -104,12 +108,18 @@ func writeIcon(to path: String) {
     }
 
     private func finishSetup() {
-        UserDefaults.standard.set(true, forKey: "setupDone")
-        setup?.close()
         showSettings()
+        setup?.close()
     }
 
-    private func makeWindow<V: View>(_ view: V, size: CGSize) -> NSWindow {
+    private func open<V: View>(_ view: V, size: CGSize) -> NSWindow {
+        let w = Self.makeWindow(view, size: size)
+        w.delegate = self
+        NSApp.setActivationPolicy(.regular)
+        return w
+    }
+
+    static func makeWindow<V: View>(_ view: V, size: CGSize) -> NSWindow {
         let host = NSHostingView(rootView: view)
         host.safeAreaRegions = []
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -120,7 +130,6 @@ func writeIcon(to path: String) {
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.isReleasedWhenClosed = false
-        w.delegate = self
         w.center()
         return w
     }

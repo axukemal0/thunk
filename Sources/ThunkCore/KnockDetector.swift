@@ -9,6 +9,7 @@ public struct KnockDetector {
         public static let usualTail = 0.60
         public static let loosestTail = 0.75
         public var maxCount = 3
+        public var teaching = false
         public var zoneMaxCount: [Zone: Int] = [:]
         public init() {}
     }
@@ -84,7 +85,9 @@ public struct KnockDetector {
                 candidate = nil
                 let tail = c.tail / c.peak
                 if c.before < 0.5 * c.peak, tail < config.maxTail, c.start >= quietUntil {
-                    if c.start < mutedUntil {
+                    if config.teaching {
+                        events.append(.knock(shape(start: c.start, peak: c.peak, tail: tail), zone: nil))
+                    } else if c.start < mutedUntil {
                         mutedUntil = t + Self.cooldown
                     } else {
                         let shape = self.shape(start: c.start, peak: c.peak, tail: tail)

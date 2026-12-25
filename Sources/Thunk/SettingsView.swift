@@ -43,6 +43,9 @@ struct SettingsView: View {
                 RadialGradient(colors: [glow.opacity(0.34), .clear], center: UnitPoint(x: glowX, y: 0.36), startRadius: 0, endRadius: 380)
                     .animation(.easeInOut(duration: 0.45), value: engine.selected)
             }
+            .contentShape(.rect)
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents(true)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -78,6 +81,7 @@ struct SettingsView: View {
                     .help(showsSettings ? "Kapat" : "Ayarlar").accessibilityLabel(showsSettings ? "Ayarları kapat" : "Ayarlar")
                 }
                 .padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 14)
+                .background { Color.clear.contentShape(.rect).gesture(WindowDragGesture()) }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) { if showsSettings { settings } else { actions } }
                         .padding(.horizontal, 24).padding(.bottom, 24)

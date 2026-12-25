@@ -316,7 +316,8 @@ struct Hit: Identifiable { let id = UUID(); let zone: Zone?; let date = Date(); 
         c.maxGap = settings.maxGap
         c.maxTail = teaching ? KnockDetector.Config.loosestTail
             : taught ? settings.maxTail : KnockDetector.Config.usualTail
-        c.maxCount = teaching ? .max : taught ? 3 : highest(settings.everywhere)
+        c.teaching = teaching
+        c.maxCount = taught ? 3 : highest(settings.everywhere)
         c.zoneMaxCount = teaching || !taught ? [:] : perZone
         state.detector.config = c
         state.detector.reset()

@@ -10,6 +10,7 @@ enum DevTools {
         case "--monitor": monitor(seconds: Double(value) ?? 10)
         case "--watch": watch(seconds: Double(value) ?? 30)
         case "--evaluate": evaluate()
+        case "--window": MainActor.assumeIsolated { windowCheck() }
         case "--snapshots": MainActor.assumeIsolated { snapshots(to: value) }
         default: return false
         }
@@ -41,6 +42,33 @@ func monitor(seconds: Double) {
     guard !levels.isEmpty else { print("no samples"); exit(1) }
     print(String(format: "samples=%d (%.0f Hz) median=%.4f g p99=%.4f g max=%.4f g", samples, Double(samples) / seconds,
                  levels[levels.count / 2], levels[levels.count * 99 / 100], levels.last!))
+}
+
+@MainActor func windowCheck() {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let engine = Engine(demo: { $0.fake() })
+    var pressed: [String] = []
+    let size = CGSize(width: 440, height: 560)
+    let w = AppDelegate.makeWindow(SetupView(engine: engine, teach: { pressed.append("teach") }, finish: { pressed.append("finish") }), size: size)
+    w.orderFrontRegardless()
+    RunLoop.main.run(until: .now + 0.5)
+    func click(_ x: Double, _ y: Double) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: size.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            NSApp.postEvent(e, atStart: false)
+        }
+        let end = Date.now + 0.4
+        while let e = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+    }
+    click(379, 391)
+    click(220, 522)
+    print("pressed", pressed)
+    for y in [10.0, 40, 120, 200] {
+        let v = w.contentView?.superview?.hitTest(NSPoint(x: 220, y: size.height - y))
+        print("y", y, v.map { "\(type(of: $0)) drags=\($0.mouseDownCanMoveWindow)" } ?? "nil")
+    }
+    print("movable", w.isMovable, "byBackground", w.isMovableByWindowBackground)
 }
 
 func evaluate() {

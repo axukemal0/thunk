@@ -36,6 +36,12 @@ final class KnockDetectorTests: XCTestCase {
     func testDouble() { XCTAssertEqual(run(3, motion: knocks([1, 1.2])).patterns, [2]) }
     func testTriple() { XCTAssertEqual(run(3, motion: knocks([1, 1.2, 1.42])).patterns, [3]) }
     func testSlowKnocksAreSeparate() { XCTAssertEqual(run(5, motion: knocks([1, 3])).patterns, [1, 1]) }
+    func testTeachingCountsEveryKnock() {
+        var c = KnockDetector.Config(); c.maxGap = 0.7; c.teaching = true
+        for pace in [0.5, 0.8, 1.0, 1.15] {
+            XCTAssertEqual(run(10, config: c, motion: knocks((1...8).map { Double($0) * pace })).shapes.count, 8, "\(pace) s")
+        }
+    }
     func testSilence() { XCTAssertEqual(run(10) { _ in (.zero, .zero) }.patterns, []) }
     func testWeakTapIgnored() { XCTAssertEqual(run(3, motion: knocks([1], g: 0.03)).patterns, []) }
     func testCarryingIgnored() {

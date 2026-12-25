@@ -16,6 +16,9 @@ struct SetupView: View {
             }
             .frame(maxWidth: .infinity).padding(.top, 40).padding(.bottom, 26)
             .background(LinearGradient(colors: [Color(hex: 0x1A6B69), Color(hex: 0x0B3B40)], startPoint: .top, endPoint: .bottom))
+            .contentShape(.rect)
+            .gesture(WindowDragGesture())
+            .allowsWindowActivationEvents(true)
 
             VStack(spacing: 20) {
                 step(1, "Uygulamalar'a kopyala", "İsteğe bağlı, buradan da çalışır.", done: installed, button: "Kopyala") {
